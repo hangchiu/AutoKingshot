@@ -65,3 +65,12 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `mail_claim/mail_icon.png` | 主城「信件」圖示（已去右上未讀數字徽章） | **已內建** |
 | `mail_claim/btn_read_claim_all.png` | 「一併已讀與領取」按鈕 | **已內建** |
 | `daily_quests/btn_close_x.png` | 右上角 `X` 關閉鈕（複用；若信箱 X 樣式不同可另存 `mail_claim/btn_close_x.png`） | **已內建** |
+
+## `pet_skill`（寵物技能）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `pet_skill/paw_icon.png` | 主城「熊掌」圖示（已去右上紅點） | **已內建** |
+| `pet_skill/hammer_badge.png` | 寵物卡片左上角「綠色槌子盾牌」標記（通用辨識所有槌子動物） | **已內建** |
+| `pet_skill/btn_use.png` | 亮綠色「使用」按鈕 | **已內建** |
+| `pet_skill/btn_close_x.png` | 寵物技能視窗右上角 `X` 關閉鈕 | **已內建** |

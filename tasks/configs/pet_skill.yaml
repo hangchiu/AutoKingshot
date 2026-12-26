@@ -1,0 +1,90 @@
+# 寵物技能 (pet_skill) 任務設定檔
+# 基準解析度：608x1080
+# 流程：
+#   1. 點擊主城畫面上的「熊掌」圖示（已去右上紅點）
+#   2. 自動找出畫面上所有左上角帶有「綠色槌子盾牌」的動物卡片，並逐一判斷是否冷卻中
+#      （同時檢查卡片中段時間倒數 OCR 如 20:38:54 與深色倒數遮罩比例）
+#   3. 若未冷卻：點擊該槌子動物卡片 -> 點擊亮綠色「使用」按鈕（若有獎勵彈窗會自動點空白處關掉）
+#   4. 全部檢查完畢後，點擊右上角 X 退回主城鎮畫面
+
+task_name: "pet_skill"
+kind: "plugin"
+description: "點擊熊掌 -> 檢查所有槌子動物是否冷卻中 -> 未冷卻則點擊並按「使用」-> 點右上 X 回主城"
+
+# 1. 主城畫面上的「熊掌」圖示（已裁切去除右上紅點）
+paw_icon:
+  type: "template"
+  template: "pet_skill/paw_icon.png"
+  roi: [0.0, 0.30, 1.0, 1.0]
+  threshold: 0.78
+  check_color: true
+
+paw_click_retries: 2
+dialog_open_timeout_sec: 4.0
+
+dialog_marker:
+  type: "ocr"
+  ocr_text: ["寵物技能", "技能", "使用"]
+  roi: [0.10, 0.05, 0.90, 0.95]
+
+# 2. 掃描所有「綠色槌子盾牌」標記，自動相容所有現有與未來新增的槌子動物
+hammer_badge:
+  template: "pet_skill/hammer_badge.png"
+  roi: [0.0, 0.15, 1.0, 0.80]
+  threshold: 0.78
+  check_color: false
+  min_distance: 45
+
+# 單張寵物卡片在 608x1080 下的參考尺寸（點擊位置會落在卡片正中央）
+pet_card_width_px: 96
+pet_card_height_px: 96
+max_pets_to_check: 12
+
+# 卡片冷卻判斷（雙重偵測：OCR 倒數時間 + 中段深色倒數遮罩）
+cooldown_detection:
+  use_ocr_timer: true
+  # 實機校準：未冷卻動物中段暗像素比例 0.08~0.28，冷卻倒數遮罩為 0.78
+  use_dark_banner: true
+  dark_pixel_v_threshold: 75
+  dark_banner_ratio_threshold: 0.50
+
+after_pet_select_min_sec: 0.4
+after_pet_select_max_sec: 0.7
+
+# 3. 「使用」按鈕（已從實機截圖裁切內建，並檢查亮綠色飽和度避免誤點灰階鈕）
+use_button:
+  type: "auto"
+  template: "pet_skill/btn_use.png"
+  ocr_text: ["使用"]
+  exact: true
+  roi: [0.15, 0.50, 0.85, 0.96]
+  threshold: 0.78
+
+use_button_timeout_sec: 2.0
+check_use_button_saturation: true
+use_button_min_saturation: 60.0
+after_use_min_sec: 0.65
+after_use_max_sec: 1.0
+
+# 若施放技能後彈出獲得獎勵遮罩，自動點擊空白處關閉再繼續下一隻
+dismiss_reward_target:
+  type: "ocr"
+  ocr_text: ["點擊空白處", "點擊任意處", "點擊螢幕", "獲得獎勵", "点击空白处", "点击任意处"]
+  roi: [0.10, 0.15, 0.90, 0.98]
+
+dismiss_point: [0.50, 0.88]
+
+# 4. 右上角 X 關閉鈕（已從實機截圖裁切內建）
+close_max_clicks: 2
+close_wait_timeout_sec: 1.5
+close_buttons:
+  - type: "template"
+    template: "pet_skill/btn_close_x.png"
+    roi: [0.65, 0.0, 1.0, 0.40]
+    threshold: 0.78
+    check_color: true
+  - type: "template"
+    template: "daily_quests/btn_close_x.png"
+    roi: [0.65, 0.0, 1.0, 0.40]
+    threshold: 0.78
+    check_color: true

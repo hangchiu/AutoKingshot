@@ -166,6 +166,88 @@ class VisionEngine:
             method="template",
         )
 
+    def find_all_templates(
+        self,
+        frame: np.ndarray,
+        template_path: str | Path,
+        roi: ROI | list[float] | None = None,
+        threshold: float | None = None,
+        check_color: bool = False,
+        max_color_diff: float | None = None,
+        min_distance: int | None = None,
+        max_matches: int = 30,
+    ) -> list[MatchResult]:
+        """Find all non-overlapping occurrences of `template_path` inside `frame` (sorted top-to-bottom, left-to-right)."""
+        template = self.load_template(template_path)
+        if template is None:
+            return []
+
+        frame_h, frame_w = frame.shape[:2]
+        scaled_tpl = self._scale_template_for_frame(template, (frame_h, frame_w))
+        tpl_h, tpl_w = scaled_tpl.shape[:2]
+
+        roi_obj = roi if isinstance(roi, ROI) else ROI.from_list(roi)
+        rx1, ry1, rx2, ry2 = roi_obj.to_pixels(frame_w, frame_h)
+        crop = frame[ry1:ry2, rx1:rx2]
+
+        if crop.shape[0] < tpl_h or crop.shape[1] < tpl_w:
+            return []
+
+        crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        tpl_gray = cv2.cvtColor(scaled_tpl, cv2.COLOR_BGR2GRAY)
+        result = cv2.matchTemplate(crop_gray, tpl_gray, cv2.TM_CCOEFF_NORMED)
+
+        min_score = (
+            self.config.default_template_threshold if threshold is None else threshold
+        )
+        ys, xs = np.where(result >= min_score)
+        if len(xs) == 0:
+            return []
+
+        scores = result[ys, xs]
+        order = np.argsort(-scores)
+        nms_dist = min_distance if min_distance is not None else max(12, min(tpl_w, tpl_h))
+        color_limit = (
+            self.config.color_check_max_diff if max_color_diff is None else max_color_diff
+        )
+
+        kept: list[MatchResult] = []
+        for idx in order:
+            lx = int(xs[idx])
+            ly = int(ys[idx])
+            score = float(scores[idx])
+            mx = rx1 + lx
+            my = ry1 + ly
+
+            if any(
+                abs(mx - m.x) < nms_dist and abs(my - m.y) < nms_dist for m in kept
+            ):
+                continue
+
+            if check_color:
+                patch = frame[my : my + tpl_h, mx : mx + tpl_w]
+                if self.mean_color_difference(patch, scaled_tpl) > color_limit:
+                    continue
+
+            kept.append(
+                MatchResult(
+                    x=mx,
+                    y=my,
+                    width=tpl_w,
+                    height=tpl_h,
+                    confidence=score,
+                    label=str(template_path),
+                    method="template",
+                )
+            )
+            if len(kept) >= max_matches:
+                break
+
+        # Sort in natural reading order: row by row (binned by half card height), then left to right
+        row_bin = max(20, tpl_h)
+        kept.sort(key=lambda m: (m.y // row_bin, m.x))
+        return kept
+
     @staticmethod
     def mean_color_difference(img_a: np.ndarray, img_b: np.ndarray) -> float:
         """Compute mean per-channel RGB/BGR difference between two equal-size patches."""
