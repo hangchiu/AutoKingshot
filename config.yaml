@@ -75,6 +75,7 @@ enabled_tasks:
   - "daily_quests"
   - "mail_claim"
   - "pet_skill"
+  - "gourmet_feast"
   # - "example_daily_claim"
 
 assets_dir: "assets"

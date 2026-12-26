@@ -74,3 +74,12 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `pet_skill/hammer_badge.png` | 寵物卡片左上角「綠色槌子盾牌」標記（通用辨識所有槌子動物） | **已內建** |
 | `pet_skill/btn_use.png` | 亮綠色「使用」按鈕 | **已內建** |
 | `pet_skill/btn_close_x.png` | 寵物技能視窗右上角 `X` 關閉鈕 | **已內建** |
+
+## `gourmet_feast`（美食大餐）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `online_reward/left_arrow.png` | 主城左側展開箭頭（複用） | **已內建** |
+| `online_reward/tab_daily.png` | 側邊欄「日常」分頁（複用） | **已內建** |
+| `gourmet_feast/btn_gourmet_feast.png` | 日常清單中的「美食大餐」標題範本（亦支援 OCR 備援） | **已內建** |
+| `gourmet_feast/left_arrow_close.png` | 側邊欄收合左箭頭 `<`（找不到美食大餐時點擊關閉選單） | **已內建** |

@@ -1,0 +1,67 @@
+# 美食大餐 (gourmet_feast) 任務設定檔
+# 基準解析度：608x1080
+# 流程：
+#   1. 點擊左側箭頭展開選單（若側邊欄已展開則跳過）
+#   2. 點擊「日常」分頁
+#   3. 判斷是否有「美食大餐」（有且非倒數中則點擊）
+#   4. 若沒有（或倒數中），再次點擊側邊欄左側箭頭 (<) 關閉選單
+
+task_name: "gourmet_feast"
+kind: "plugin"
+description: "點擊左側箭頭 -> 日常 -> 判斷並點擊「美食大餐」（無則點擊左側箭頭關閉）"
+
+# 1. 主城左側邊緣的展開箭頭（直接複用已內建範本）
+left_arrow:
+  type: "template"
+  template: "online_reward/left_arrow.png"
+  roi: [0.0, 0.15, 0.15, 0.85]
+  threshold: 0.78
+
+left_arrow_retries: 2
+sidebar_open_timeout_sec: 3.5
+
+# 2. 側邊欄內的「日常」分頁（直接複用已內建範本 + OCR 備援）
+daily_tab:
+  type: "auto"
+  template: "online_reward/tab_daily.png"
+  ocr_text: ["日常"]
+  roi: [0.0, 0.15, 0.70, 0.70]
+  threshold: 0.78
+
+after_daily_click_min_sec: 0.55
+after_daily_click_max_sec: 0.9
+
+# 3. 「日常」清單中的「美食大餐」項目（已內建標題範本 + OCR 備援）
+gourmet_feast_item:
+  type: "auto"
+  template: "gourmet_feast/btn_gourmet_feast.png"
+  ocr_text: ["美食大餐"]
+  roi: [0.0, 0.18, 0.75, 0.88]
+  threshold: 0.78
+
+item_find_timeout_sec: 2.5
+
+# 安全防護：若「美食大餐」同行或下方顯示倒數時間（如 04:32）則跳過；「已完成」不會被視為倒數
+check_countdown_before_click: true
+countdown_box_expand: [0.08, 0.01, 0.25, 0.04]
+
+# 可選微調：預設點擊「美食大餐」中央；若想改點右側綠色打勾鈕可設如 [135, 10]（608x1080 像素）
+item_click_offset: [0, 0]
+
+after_item_click_min_sec: 0.6
+after_item_click_max_sec: 1.0
+
+# 4. 找不到「美食大餐」時，點擊側邊欄邊緣的收合左箭頭 (<) 關閉選單
+close_left_arrow:
+  type: "template"
+  template: "gourmet_feast/left_arrow_close.png"
+  roi: [0.25, 0.15, 0.90, 0.85]
+  threshold: 0.78
+
+close_arrow_timeout_sec: 2.0
+
+# 備援：萬一無法辨識收合左箭頭時，改點右側空白處收合側邊欄（設為 null 可停用備援）
+fallback_collapse_point: [0.85, 0.50]
+
+# 若點擊「美食大餐」後選單不會自動關閉，可改為 true
+close_sidebar_after_click: false
