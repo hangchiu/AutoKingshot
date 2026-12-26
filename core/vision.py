@@ -334,6 +334,48 @@ class VisionEngine:
         return float(np.mean(hsv[:, :, 1]))
 
     @staticmethod
+    def count_red_badge_pixels(
+        frame: np.ndarray,
+        box: tuple[int, int, int, int],
+        min_saturation: int = 120,
+        min_value: int = 120,
+    ) -> int:
+        """Count vivid red notification badge pixels (e.g. unread dots/pills) inside `box`."""
+        h, w = frame.shape[:2]
+        x1 = max(0, min(w - 1, int(box[0])))
+        y1 = max(0, min(h - 1, int(box[1])))
+        x2 = max(x1 + 1, min(w, int(box[2])))
+        y2 = max(y1 + 1, min(h, int(box[3])))
+        patch = frame[y1:y2, x1:x2]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        low_red = cv2.inRange(
+            hsv,
+            np.array([0, min_saturation, min_value], dtype=np.uint8),
+            np.array([12, 255, 255], dtype=np.uint8),
+        )
+        high_red = cv2.inRange(
+            hsv,
+            np.array([165, min_saturation, min_value], dtype=np.uint8),
+            np.array([180, 255, 255], dtype=np.uint8),
+        )
+        return int(np.count_nonzero(cv2.bitwise_or(low_red, high_red)))
+
+    @classmethod
+    def has_red_badge(
+        cls,
+        frame: np.ndarray,
+        box: tuple[int, int, int, int],
+        min_pixels: int = 20,
+        min_saturation: int = 120,
+        min_value: int = 120,
+    ) -> tuple[bool, int]:
+        """Return (has_badge, red_pixel_count) for unread red badges inside `box`."""
+        count = cls.count_red_badge_pixels(
+            frame, box, min_saturation=min_saturation, min_value=min_value
+        )
+        return count >= min_pixels, count
+
+    @staticmethod
     def is_cooldown_text(text: str) -> bool:
         """Return True if OCR text looks like a countdown timer or cooldown label."""
         if not text:

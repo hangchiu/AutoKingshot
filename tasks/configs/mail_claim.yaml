@@ -1,0 +1,105 @@
+# 信件領取 (mail_claim) 任務設定檔
+# 基準解析度：608x1080
+# 流程：
+#   1. 點擊主城畫面上的「信件」圖示（已去右上未讀數字徽章）
+#   2. 依序檢查「戰爭 / 聯盟 / 系統 / 報告 / 最愛」5 個分頁是否有未讀紅點/數字：
+#      - 有未讀：點擊該分頁一次 -> 點擊「一併已讀與領取」一次（若有獎勵彈窗會自動點空白處關掉）
+#      - 無未讀：直接跳過
+#      - 每個分頁最多只處理一次，不強制重試到紅點完全消失
+#   3. 5 個分頁都檢查過後，點擊右上角 X 回到主城鎮畫面
+
+task_name: "mail_claim"
+kind: "plugin"
+description: "點擊信件 -> 檢查戰爭/聯盟/系統/報告/最愛未讀並按「一併已讀與領取」-> 點右上 X 回主城"
+
+# 1. 主城畫面上的「信件」圖示（已從你的截圖裁切去除右上「14」紅點徽章）
+mail_icon:
+  type: "template"
+  template: "mail_claim/mail_icon.png"
+  roi: [0.50, 0.60, 1.0, 1.0]
+  threshold: 0.76
+  check_color: true
+
+mail_click_retries: 2
+mailbox_open_timeout_sec: 4.0
+
+mailbox_marker:
+  type: "ocr"
+  ocr_text: ["信件", "郵件", "戰爭", "聯盟", "系統", "報告", "最愛"]
+  roi: [0.0, 0.0, 1.0, 0.28]
+
+# 2. 五個信件分頁設定（依序單輪檢查，每頁最多點擊一次）
+tabs_bar_roi: [0.0, 0.04, 1.0, 0.28]
+
+mail_tabs:
+  - id: "war"
+    name: "戰爭"
+    ocr_text: ["戰爭", "战争"]
+  - id: "alliance"
+    name: "聯盟"
+    ocr_text: ["聯盟", "联盟"]
+  - id: "system"
+    name: "系統"
+    ocr_text: ["系統", "系统"]
+  - id: "report"
+    name: "報告"
+    ocr_text: ["報告", "报告"]
+  - id: "favorite"
+    name: "最愛"
+    ocr_text: ["最愛", "最爱", "收藏"]
+
+# 以分頁文字框往 [左, 上, 右, 下] 延伸比例作為「未讀紅點／數字」偵測區
+# 左側留極小邊距避免誤抓前一個分頁的右上紅點，上方與右側覆蓋此分頁圖示與右上未讀數字
+badge_box_expand: [0.005, 0.08, 0.058, 0.01]
+
+unread_detection:
+  # 透過 HSV 鮮紅色像素偵測未讀紅點/數字徽章（實測 608x1080 徽章約 100+ 紅色像素，背景為 0）
+  use_red_badge: true
+  red_badge_min_pixels: 20
+  red_badge_min_saturation: 120
+  red_badge_min_value: 120
+  # 同步搭配 OCR 偵測徽章區內是否出現大於 0 的數字
+  use_ocr_number: true
+
+after_tab_click_min_sec: 0.45
+after_tab_click_max_sec: 0.75
+
+# 「一併已讀與領取」按鈕（已從你的截圖裁切內建 + OCR 備援）
+read_claim_all_button:
+  type: "auto"
+  template: "mail_claim/btn_read_claim_all.png"
+  ocr_text: ["一併已讀與領取", "一併已讀", "一並已讀與領取", "一键已读"]
+  roi: [0.0, 0.75, 1.0, 1.0]
+  threshold: 0.78
+
+read_claim_timeout_sec: 2.0
+after_claim_min_sec: 0.75
+after_claim_max_sec: 1.1
+
+# 若「一併已讀與領取」後彈出獲得獎勵畫面，自動點空白處關閉再繼續檢查下一個分頁
+dismiss_reward_target:
+  type: "ocr"
+  ocr_text: ["點擊空白處", "點擊任意處", "點擊螢幕", "獲得獎勵", "点击空白处", "点击任意处"]
+  roi: [0.10, 0.15, 0.90, 0.98]
+
+dismiss_point: [0.50, 0.86]
+
+# 3. 關閉信箱返回主城（複用已內建的右上角 X，並保留左上返回箭頭備援）
+close_max_clicks: 2
+close_wait_timeout_sec: 1.5
+close_buttons:
+  - type: "template"
+    template: "mail_claim/btn_close_x.png"
+    roi: [0.65, 0.0, 1.0, 0.35]
+    threshold: 0.78
+    check_color: true
+  - type: "template"
+    template: "daily_quests/btn_close_x.png"
+    roi: [0.65, 0.0, 1.0, 0.35]
+    threshold: 0.78
+    check_color: true
+  - type: "template"
+    template: "auto_decree/btn_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.78
+    check_color: true

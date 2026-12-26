@@ -73,6 +73,7 @@ enabled_tasks:
   - "alliance_help"
   - "pet_treasure"
   - "daily_quests"
+  - "mail_claim"
   # - "example_daily_claim"
 
 assets_dir: "assets"

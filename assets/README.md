@@ -54,3 +54,11 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `daily_quests/btn_close_x.png` | 每日任務視窗右上方 `X` 關閉鈕 | **已內建** |
 | `daily_quests/btn_claim_all.png` | 「全部領取」按鈕 | 選填（預設 OCR 辨識） |
 | `daily_quests/btn_claim.png` | 單項「領取」按鈕 | 選填（預設 OCR 精確辨識，避免誤點「已領取」） |
+
+## `mail_claim`（信件領取）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `mail_claim/mail_icon.png` | 主城「信件」圖示（已去右上未讀數字徽章） | **已內建** |
+| `mail_claim/btn_read_claim_all.png` | 「一併已讀與領取」按鈕 | **已內建** |
+| `daily_quests/btn_close_x.png` | 右上角 `X` 關閉鈕（複用；若信箱 X 樣式不同可另存 `mail_claim/btn_close_x.png`） | **已內建** |
