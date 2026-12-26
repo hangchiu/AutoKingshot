@@ -419,3 +419,140 @@ def test_auto_decree_matches_real_publish_button_template(tmp_path: Path) -> Non
     assert report.success is True
     assert game.published_history == ["efficient_work"]
     assert report.details["published"] == ["效率工作"]
+
+
+def test_auto_decree_card_cooldown_template_skips_colorful_card(tmp_path: Path) -> None:
+    """Colorful card showing real cooldown_card.png ('冷卻中') below it is skipped without clicking."""
+    assets_root = Path(__file__).resolve().parent.parent / "assets/auto_decree"
+    real_cd_card = cv2.imread(str(assets_root / "cooldown_card.png"))
+    assert real_cd_card is not None
+
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": False,
+            "accelerate_construction": True,
+            "efficient_work": False,
+        },
+        # Keep accelerate_construction card colorful (saturation > 42), only mark via cooldown_card.png
+        detail_only_cooldowns={"accelerate_construction"},
+    )
+    _save_png(tmp_path / "auto_decree/cooldown_card.png", real_cd_card)
+
+    orig_render = game.render
+
+    def render_with_card_cooldown() -> np.ndarray:
+        frame = orig_render()
+        if game.screen == "decree_list":
+            dx, dy = game.decree_positions["accelerate_construction"]
+            ch, cw = real_cd_card.shape[:2]
+            # Place '冷卻中' right below the accelerate_construction card
+            frame[dy + 82 : dy + 82 + ch, dx + 20 : dx + 20 + cw] = real_cd_card
+        return frame
+
+    game.render = render_with_card_cooldown  # type: ignore[method-assign]
+
+    ctx, controller, _ = _build_ctx(tmp_path, game)
+    ctx.task_config["cooldown_box_expand"] = [0.06, 0.12, 0.06, 0.14]
+    ctx.task_config["cooldown_detection"]["cooldown_templates"] = [
+        "auto_decree/cooldown_card.png"
+    ]
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == ["urgent_production", "efficient_work"]
+    assert report.details["cooldown"][0]["name"] == "加速建造"
+    assert "cooldown_card.png" in report.details["cooldown"][0]["reason"]
+    # Verify accelerate_construction card was never clicked (only scales + 2 decrees + 2 publish = 5 clicks)
+    assert len(controller.clicks) == 5
+
+
+def test_auto_decree_detail_cooldown_clicks_top_left_back_to_list_and_continues(
+    tmp_path: Path,
+) -> None:
+    """If card cooldown check misses and opens detail page showing '冷卻中', click top-left back arrow to return to list and continue."""
+    assets_root = Path(__file__).resolve().parent.parent / "assets/auto_decree"
+    real_cd_detail = cv2.imread(str(assets_root / "cooldown_detail.png"))
+    real_detail_back = cv2.imread(str(assets_root / "btn_detail_back.png"))
+    assert real_cd_detail is not None
+    assert real_detail_back is not None
+
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": True,
+            "efficient_work": False,
+        },
+        # Simulate card check missing 'accelerate_construction' -> clicks into detail page
+        detail_only_cooldowns={"accelerate_construction"},
+    )
+    _save_png(tmp_path / "auto_decree/cooldown_detail.png", real_cd_detail)
+    _save_png(tmp_path / "auto_decree/btn_detail_back.png", real_detail_back)
+
+    detail_back_pos = (14, 22)
+    orig_render = game.render
+    orig_click = game.handle_click
+
+    def render_detail_with_cooldown() -> np.ndarray:
+        frame = orig_render()
+        if game.screen == "decree_detail" and game.selected_decree == "accelerate_construction":
+            # Replace detail screen with real top-left back arrow + real '冷卻中' (no publish button)
+            frame = np.full((1080, 608, 3), 35, dtype=np.uint8)
+            bx, by = detail_back_pos
+            bh, bw = real_detail_back.shape[:2]
+            frame[by : by + bh, bx : bx + bw] = real_detail_back
+            ch, cw = real_cd_detail.shape[:2]
+            frame[780 : 780 + ch, 260 : 260 + cw] = real_cd_detail
+        return frame
+
+    def handle_click_with_detail_back(x: int, y: int) -> None:
+        if game.screen == "decree_detail" and game.selected_decree == "accelerate_construction":
+            bx, by = detail_back_pos
+            bh, bw = real_detail_back.shape[:2]
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                game.screen = "decree_list"
+                game.selected_decree = None
+                return
+        orig_click(x, y)
+
+    game.render = render_detail_with_cooldown  # type: ignore[method-assign]
+    game.handle_click = handle_click_with_detail_back  # type: ignore[method-assign]
+
+    ctx, _, notifier = _build_ctx(tmp_path, game)
+    ctx.task_config["cooldown_detection"]["detail_cooldown_templates"] = [
+        "auto_decree/cooldown_detail.png"
+    ]
+    ctx.task_config["detail_back_buttons"] = [
+        {
+            "type": "template",
+            "template": "auto_decree/btn_detail_back.png",
+            "roi": [0.0, 0.0, 0.50, 0.25],
+            "threshold": 0.76,
+            "check_color": True,
+        }
+    ]
+    ctx.task_config["close_after_done"] = True
+    ctx.task_config["close_wait_timeout_sec"] = 0.4
+    ctx.task_config["close_buttons"] = [
+        {
+            "type": "template",
+            "template": "auto_decree/btn_back.png",
+            "roi": [0.0, 0.0, 0.50, 0.25],
+            "threshold": 0.76,
+            "check_color": True,
+        }
+    ]
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    # Returned to list from cooldown detail page and still published '效率工作'!
+    assert game.published_history == ["efficient_work"]
+    assert report.details["published"] == ["效率工作"]
+    cd_map = {c["name"]: c["reason"] for c in report.details["cooldown"]}
+    assert "加速建造" in cd_map and "cooldown_detail.png" in cd_map["加速建造"]
+    assert report.details["returned_to_town"] is True
+    assert game.screen == "city"
+    assert any("無閒置法令" in m for m in notifier.history)

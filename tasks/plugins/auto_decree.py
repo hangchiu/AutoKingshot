@@ -336,26 +336,96 @@ class AutoDecreeTask(BaseTask):
             y2=box[3] / frame_h,
         )
 
-        # 1. Optional cooldown badge/icon template
-        cd_tpl = decree.get("cooldown_template") or cd_cfg.get("cooldown_template")
-        if cd_tpl and ctx.vision.has_template(cd_tpl):
+        # 1. Cooldown text/badge template(s) (e.g. '冷卻中' on card)
+        cd_templates: list[str] = []
+        if decree.get("cooldown_template"):
+            cd_templates.append(str(decree["cooldown_template"]))
+        for t in cd_cfg.get("cooldown_templates", []):
+            if t and str(t) not in cd_templates:
+                cd_templates.append(str(t))
+        if cd_cfg.get("cooldown_template") and str(cd_cfg["cooldown_template"]) not in cd_templates:
+            cd_templates.append(str(cd_cfg["cooldown_template"]))
+
+        tpl_threshold = float(cd_cfg.get("cooldown_template_threshold", 0.74))
+        for cd_tpl in cd_templates:
+            if not ctx.vision.has_template(cd_tpl):
+                continue
             cd_match = ctx.vision.find_template(
                 frame,
                 cd_tpl,
                 roi=box_roi,
-                threshold=float(cd_cfg.get("cooldown_template_threshold", 0.80)),
+                threshold=tpl_threshold,
             )
             if cd_match is not None:
-                return True, f"比對到冷卻圖示範本 ({cd_match.confidence:.2f})"
+                return True, f"比對到冷卻中範本 {cd_tpl} ({cd_match.confidence:.2f})"
 
-        # 2. OCR countdown timer + HSV grayscale saturation detection
-        return ctx.vision.detect_cooldown_in_box(
-            frame=frame,
-            box=box,
-            saturation_threshold=float(cd_cfg.get("card_saturation_threshold", 42.0)),
-            use_saturation=bool(cd_cfg.get("use_card_saturation", True)),
-            use_ocr_timer=bool(cd_cfg.get("use_ocr_timer", True)),
+        # 2. OCR countdown timer / '冷卻中' inside the expanded cooldown box
+        if bool(cd_cfg.get("use_ocr_timer", True)):
+            is_ocr_cd, ocr_reason = ctx.vision.detect_cooldown_in_box(
+                frame=frame,
+                box=box,
+                use_saturation=False,
+                use_ocr_timer=True,
+            )
+            if is_ocr_cd:
+                return True, ocr_reason
+
+        # 3. Optional grayscale check ONLY on the matched decree box itself (never diluted by padding)
+        if bool(cd_cfg.get("use_card_saturation", True)):
+            return ctx.vision.detect_cooldown_in_box(
+                frame=frame,
+                box=match.box,
+                saturation_threshold=float(cd_cfg.get("card_saturation_threshold", 42.0)),
+                use_saturation=True,
+                use_ocr_timer=False,
+            )
+
+        return False, "未偵測到冷卻特徵（研判為可使用）"
+
+    def _check_detail_cooldown(
+        self,
+        ctx: TaskContext,
+        frame: np.ndarray,
+        cfg: dict[str, Any],
+    ) -> tuple[bool, str]:
+        """Detect '冷卻中' inside the decree detail screen (fallback if card check missed)."""
+        cd_cfg = cfg.get("cooldown_detection", {})
+        detail_roi = ROI.from_list(
+            cd_cfg.get("detail_cooldown_roi", [0.05, 0.30, 0.95, 0.96])
         )
+        detail_templates: list[str] = list(
+            cd_cfg.get(
+                "detail_cooldown_templates",
+                ["auto_decree/cooldown_detail.png", "auto_decree/cooldown_card.png"],
+            )
+        )
+        tpl_threshold = float(cd_cfg.get("detail_cooldown_template_threshold", 0.74))
+
+        for cd_tpl in detail_templates:
+            if not cd_tpl or not ctx.vision.has_template(cd_tpl):
+                continue
+            cd_match = ctx.vision.find_template(
+                frame,
+                cd_tpl,
+                roi=detail_roi,
+                threshold=tpl_threshold,
+            )
+            if cd_match is not None:
+                return True, f"詳情頁比對到冷卻中範本 {cd_tpl} ({cd_match.confidence:.2f})"
+
+        if bool(cd_cfg.get("use_ocr_timer", True)):
+            frame_h, frame_w = frame.shape[:2]
+            detail_box = detail_roi.to_pixels(frame_w, frame_h)
+            is_cd, reason = ctx.vision.detect_cooldown_in_box(
+                frame=frame,
+                box=detail_box,
+                use_saturation=False,
+                use_ocr_timer=True,
+            )
+            if is_cd:
+                return True, f"詳情頁{reason}"
+
+        return False, ""
 
     def _try_publish_decree(
         self,
@@ -363,7 +433,7 @@ class AutoDecreeTask(BaseTask):
         cfg: dict[str, Any],
         decree_name: str,
     ) -> tuple[str, str]:
-        """Locate the '發佈' button, verify it is active (not cooldown), and click it.
+        """Locate the '頒布/發佈' button, verify not in cooldown, and click it.
 
         Returns:
             (status, reason) where status in {"published", "cooldown", "not_found"}
@@ -379,24 +449,32 @@ class AutoDecreeTask(BaseTask):
             },
         )
         timeout = float(cfg.get("publish_wait_timeout_sec", 3.0))
-        pub_match, frame = ctx.wait_for_target(pub_spec, timeout_sec=timeout, poll_sec=0.25)
+        poll = 0.25
+        waited = 0.0
+        pub_match: MatchResult | None = None
+        frame = ctx.grab()
+
+        while True:
+            # First check if the newly opened detail page shows '冷卻中'
+            is_detail_cd, detail_reason = self._check_detail_cooldown(ctx, frame, cfg)
+            if is_detail_cd:
+                if ctx.debug_save:
+                    ctx.vision.save_debug_frame(frame, f"auto_decree_detail_cd_{decree_name}")
+                return "cooldown", detail_reason
+
+            pub_match = ctx.find_target(frame, pub_spec)
+            if pub_match is not None:
+                break
+            if waited >= timeout:
+                break
+            ctx.humanizer.sleep(poll)
+            waited += poll
+            frame = ctx.grab()
 
         cd_cfg = cfg.get("cooldown_detection", {})
 
         if pub_match is None:
-            # Check if the publish region shows a cooldown timer instead of '發佈'
-            pub_roi = ROI.from_list(pub_spec.get("roi", [0.15, 0.55, 0.85, 0.95]))
-            frame_h, frame_w = frame.shape[:2]
-            pub_box = pub_roi.to_pixels(frame_w, frame_h)
-            is_cd, reason = ctx.vision.detect_cooldown_in_box(
-                frame=frame,
-                box=pub_box,
-                use_saturation=False,
-                use_ocr_timer=bool(cd_cfg.get("use_ocr_timer", True)),
-            )
-            if is_cd:
-                return "cooldown", f"發佈區{reason}"
-            return "not_found", "未偵測到發佈按鈕"
+            return "not_found", "未偵測到頒布/發佈按鈕"
 
         # Verify the publish button itself is NOT grayed out / disabled
         if bool(cd_cfg.get("check_publish_button_saturation", True)):
@@ -405,7 +483,7 @@ class AutoDecreeTask(BaseTask):
             if pub_sat < min_pub_sat:
                 return (
                     "cooldown",
-                    f"發佈按鈕呈灰階不可點擊狀態 (saturation={pub_sat:.1f} < {min_pub_sat:.1f})",
+                    f"頒布/發佈按鈕呈灰階不可點擊狀態 (saturation={pub_sat:.1f} < {min_pub_sat:.1f})",
                 )
 
         if ctx.debug_save:
@@ -423,21 +501,58 @@ class AutoDecreeTask(BaseTask):
                 ctx.click_match(confirm_match)
                 ctx.humanizer.random_delay(0.4, 0.7)
 
-        return "published", "已點擊發佈"
+        return "published", "已點擊頒布/發佈"
+
+    def _find_any_target(
+        self, ctx: TaskContext, frame: np.ndarray, specs: list[dict[str, Any]]
+    ) -> MatchResult | None:
+        for spec in specs:
+            match = ctx.find_target(frame, spec)
+            if match is not None:
+                return match
+        return None
 
     def _dismiss_detail_if_needed(self, ctx: TaskContext, cfg: dict[str, Any]) -> None:
-        dismiss_spec = cfg.get("detail_close_button")
-        if not dismiss_spec:
-            return
+        """Click the top-left back arrow once to return from a detail screen back to the decree list."""
+        specs: list[dict[str, Any]] = list(cfg.get("detail_back_buttons", []))
+        if cfg.get("detail_close_button"):
+            specs.append(cfg["detail_close_button"])
+        if not specs:
+            specs = [
+                {
+                    "type": "template",
+                    "template": "auto_decree/btn_detail_back.png",
+                    "roi": [0.0, 0.0, 0.50, 0.25],
+                    "threshold": 0.76,
+                    "check_color": True,
+                },
+                {
+                    "type": "template",
+                    "template": "auto_decree/btn_back.png",
+                    "roi": [0.0, 0.0, 0.50, 0.25],
+                    "threshold": 0.76,
+                    "check_color": True,
+                },
+            ]
+
         frame = ctx.grab()
-        match = ctx.find_target(frame, dismiss_spec)
+        match = self._find_any_target(ctx, frame, specs)
         if match is not None:
+            logger.info(
+                "[auto_decree] 詳情頁為冷卻中，點擊左上角左方向鍵回到法令列表 (conf=%.2f, pos=%s)",
+                match.confidence,
+                match.center,
+            )
+            if ctx.debug_save:
+                ctx.vision.save_debug_frame(frame, "auto_decree_detail_back_to_list", [match])
             ctx.click_match(match)
-            ctx.humanizer.random_delay(0.3, 0.5)
+            ctx.humanizer.random_delay(0.5, 0.8)
 
     def _close_decree_window(self, ctx: TaskContext, cfg: dict[str, Any]) -> bool:
-        close_spec = cfg.get("close_button")
-        if not close_spec:
+        specs: list[dict[str, Any]] = list(cfg.get("close_buttons", []))
+        if cfg.get("close_button"):
+            specs.append(cfg["close_button"])
+        if not specs:
             return False
 
         max_clicks = int(cfg.get("close_max_clicks", 2))
@@ -446,7 +561,18 @@ class AutoDecreeTask(BaseTask):
 
         for step in range(1, max_clicks + 1):
             timeout = wait_timeout if step == 1 else 0.5
-            match, frame = ctx.wait_for_target(close_spec, timeout_sec=timeout, poll_sec=0.25)
+            frame = ctx.grab()
+            waited = 0.0
+            poll = 0.25
+            match: MatchResult | None = None
+            while True:
+                match = self._find_any_target(ctx, frame, specs)
+                if match is not None or waited >= timeout:
+                    break
+                ctx.humanizer.sleep(poll)
+                waited += poll
+                frame = ctx.grab()
+
             if match is None:
                 break
 

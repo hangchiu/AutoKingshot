@@ -56,21 +56,28 @@ decrees:
       roi: [0.02, 0.15, 0.98, 0.88]
       threshold: 0.80
 
-# 4. 冷卻判斷策略（雙重保險：卡片偵測 + 發佈鈕狀態檢查）
+# 4. 冷卻判斷策略（雙重保險：列表卡片「冷卻中」偵測 + 詳情頁「冷卻中」偵測與退回列表）
 # 當沒有指定個別 cooldown_roi 時，會以法令文字/圖示框往 [左, 上, 右, 下] 延伸比例作為冷卻偵測區
-cooldown_box_expand: [0.04, 0.08, 0.04, 0.05]
+cooldown_box_expand: [0.06, 0.12, 0.06, 0.14]
 
 cooldown_detection:
-  # 偵測卡片附近是否出現倒數時間（如 05:23:10 / 12時30分 / 冷卻中）
+  # 偵測卡片附近是否出現「冷卻中」或倒數時間（如 05:23:10 / 12時30分）
   use_ocr_timer: true
-  # 偵測卡片圖示區是否呈灰階（飽和度低於門檻即視為冷卻中）
-  # 可用 `python tools/template_helper.py --inspect` 實際查看卡片飽和度微調數值
-  use_card_saturation: true
+  # Kingshot 冷卻卡片為米色羊皮紙底（飽和度約 70+）並顯示紅字「冷卻中」，因此預設關閉灰階門檻避免誤判
+  use_card_saturation: false
   card_saturation_threshold: 42.0
-  # 可選：若冷卻時有固定時鐘小圖示，可截圖存成此檔名啟用比對
-  cooldown_template: "auto_decree/icon_cooldown.png"
-  cooldown_template_threshold: 0.80
-  # 進入詳情後，額外檢查「發佈」按鈕是否呈灰階不可點
+  # 卡片上的「冷卻中」範本（已從實機截圖裁切內建）
+  cooldown_templates:
+    - "auto_decree/cooldown_card.png"
+    - "auto_decree/cooldown_detail.png"
+  cooldown_template_threshold: 0.74
+  # 若列表卡片第一次漏判而點進法令詳情頁，進入後立即檢查詳情頁是否顯示「冷卻中」
+  detail_cooldown_roi: [0.05, 0.30, 0.95, 0.96]
+  detail_cooldown_templates:
+    - "auto_decree/cooldown_detail.png"
+    - "auto_decree/cooldown_card.png"
+  detail_cooldown_template_threshold: 0.74
+  # 進入詳情後，額外檢查「頒布／發佈」按鈕是否呈灰階不可點
   check_publish_button_saturation: true
   publish_min_saturation: 45.0
 
@@ -84,27 +91,38 @@ publish_button:
 
 publish_wait_timeout_sec: 3.0
 
-# 可選：發佈後若跳出二次確認視窗，可取消註解啟用
+# 可選：頒布後若跳出二次確認視窗，可取消註解啟用
 # confirm_button:
 #   type: "auto"
 #   template: "auto_decree/btn_confirm.png"
 #   ocr_text: ["確認", "确定"]
 #   roi: [0.15, 0.45, 0.85, 0.85]
 
-# 可選：詳情彈窗關閉鈕（若該法令點開後發現冷卻中，用來關回列表）
-detail_close_button:
-  type: "template"
-  template: "auto_decree/btn_close.png"
-  roi: [0.70, 0.05, 0.98, 0.35]
-  threshold: 0.80
+# 若誤點進冷卻中的法令詳情頁，點擊左上角左方向鍵回到法令列表（已從實機截圖內建）
+detail_back_buttons:
+  - type: "template"
+    template: "auto_decree/btn_detail_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.76
+    check_color: true
+  - type: "template"
+    template: "auto_decree/btn_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.76
+    check_color: true
 
-# 執行完成／無閒置法令後，自動點擊「上一頁箭頭」回到城鎮主畫面
+# 執行完成／無閒置法令後，自動點擊左上角「上一頁箭頭」回到城鎮主畫面
 close_after_done: true
 close_max_clicks: 2
 close_wait_timeout_sec: 1.5
-close_button:
-  type: "template"
-  template: "auto_decree/btn_back.png"
-  roi: [0.0, 0.0, 0.50, 0.25]
-  threshold: 0.78
-  check_color: true
+close_buttons:
+  - type: "template"
+    template: "auto_decree/btn_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.76
+    check_color: true
+  - type: "template"
+    template: "auto_decree/btn_detail_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.76
+    check_color: true

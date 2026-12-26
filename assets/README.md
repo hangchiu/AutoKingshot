@@ -16,6 +16,9 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `auto_decree/decree_accelerate_construction.png` | 「加速建造」法令項目圖示/標題 | 選填（未截圖時會自動用 OCR 找「加速建造」） |
 | `auto_decree/decree_efficient_work.png` | 「效率工作」法令項目圖示/標題 | 選填（未截圖時會自動用 OCR 找「效率工作」） |
 | `auto_decree/decree_window_title.png` | 天秤視窗頂部標題 | 選填（未截圖時會用 OCR 判斷） |
+| `auto_decree/cooldown_card.png` | 法令列表卡片上的「冷卻中」文字範本 | **已內建** |
+| `auto_decree/cooldown_detail.png` | 法令詳情頁中的「冷卻中」文字範本 | **已內建** |
+| `auto_decree/btn_detail_back.png` | 法令詳情頁左上角左方向鍵（退回法令列表） | **已內建** |
 | `auto_decree/btn_back.png` | 法令頁面左上「上一頁箭頭」（返回城鎮主畫面） | **已內建** |
 
 ## `online_reward`（線上獎勵）範本清單
