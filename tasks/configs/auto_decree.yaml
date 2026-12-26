@@ -74,13 +74,13 @@ cooldown_detection:
   check_publish_button_saturation: true
   publish_min_saturation: 45.0
 
-# 5. 「發佈」按鈕設定
+# 5. 「頒布／發佈」按鈕設定（已從截圖裁切「頒布」按鈕並移除下方消耗數字，同時支援 OCR 備援）
 publish_button:
   type: "auto"
   template: "auto_decree/btn_publish.png"
-  ocr_text: ["發佈", "发布"]
+  ocr_text: ["頒布", "頒佈", "颁布", "發佈", "發布", "发布"]
   roi: [0.10, 0.50, 0.90, 0.96]
-  threshold: 0.80
+  threshold: 0.78
 
 publish_wait_timeout_sec: 3.0
 

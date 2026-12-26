@@ -386,3 +386,36 @@ def test_auto_decree_clicks_back_arrow_to_return_to_town(tmp_path: Path) -> None
     assert any("無閒置法令" in msg for msg in notifier.history)
     assert report.details["returned_to_town"] is True
     assert game.screen == "city"
+
+
+def test_auto_decree_matches_real_publish_button_template(tmp_path: Path) -> None:
+    real_pub = cv2.imread(
+        str(Path(__file__).resolve().parent.parent / "assets/auto_decree/btn_publish.png")
+    )
+    assert real_pub is not None
+
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": True,
+            "efficient_work": False,
+        },
+    )
+    game.tpl_publish = real_pub
+    _save_png(tmp_path / "auto_decree/btn_publish.png", real_pub)
+
+    ctx, _, _ = _build_ctx(tmp_path, game)
+    ctx.task_config["publish_button"] = {
+        "type": "auto",
+        "template": "auto_decree/btn_publish.png",
+        "ocr_text": ["頒布", "頒佈", "颁布", "發佈", "發布", "发布"],
+        "roi": [0.10, 0.50, 0.90, 0.96],
+        "threshold": 0.78,
+    }
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == ["efficient_work"]
+    assert report.details["published"] == ["效率工作"]

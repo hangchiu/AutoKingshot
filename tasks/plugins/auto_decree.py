@@ -373,9 +373,9 @@ class AutoDecreeTask(BaseTask):
             {
                 "type": "auto",
                 "template": "auto_decree/btn_publish.png",
-                "ocr_text": ["發佈", "发布"],
+                "ocr_text": ["頒布", "頒佈", "颁布", "發佈", "發布", "发布"],
                 "roi": [0.15, 0.55, 0.85, 0.95],
-                "threshold": 0.80,
+                "threshold": 0.78,
             },
         )
         timeout = float(cfg.get("publish_wait_timeout_sec", 3.0))
