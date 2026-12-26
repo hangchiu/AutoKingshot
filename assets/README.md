@@ -45,3 +45,12 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `pet_treasure/btn_pet_treasure.png` | 日常清單中的「寵物尋寶」項目 | 選填（預設 OCR 辨識） |
 | `pet_treasure/btn_claim_all.png` | 寵物尋寶內的「全部領取」按鈕 | 選填（預設 OCR 辨識） |
 | `pet_treasure/btn_quick_hunt.png` | 寵物尋寶內的「快速尋寶」按鈕 | 選填（預設 OCR 辨識） |
+
+## `daily_quests`（領取每日任務）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `daily_quests/scroll_icon.png` | 主城左下「卷軸」圖示（已去右上紅點數字與背景） | **已內建** |
+| `daily_quests/btn_close_x.png` | 每日任務視窗右上方 `X` 關閉鈕 | **已內建** |
+| `daily_quests/btn_claim_all.png` | 「全部領取」按鈕 | 選填（預設 OCR 辨識） |
+| `daily_quests/btn_claim.png` | 單項「領取」按鈕 | 選填（預設 OCR 精確辨識，避免誤點「已領取」） |

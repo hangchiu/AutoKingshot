@@ -1,0 +1,72 @@
+# 領取每日任務 (daily_quests) 任務設定檔
+# 基準解析度：608x1080
+# 流程：
+#   1. 點選主城畫面上的卷軸圖示（已去右上紅點數字與右側殘字）
+#   2. 優先判斷「全部領取」，其次精確比對「領取」（不會誤點「已領取」或灰階按鈕）
+#   3. 領取後自動偵測獎勵彈窗並點擊任意位置退出（若有複數可領取項目會依序領完）
+#   4. 點擊右上方 X（已內建）回到主城鎮畫面
+
+task_name: "daily_quests"
+kind: "plugin"
+description: "點選卷軸圖示 -> 判斷並點選「全部領取」或「領取」-> 退出領取畫面 -> 點右上方 X 回主城"
+
+# 1. 主城畫面上的卷軸圖示（已從你的截圖裁切去紅點數字與背景）
+scroll_icon:
+  type: "template"
+  template: "daily_quests/scroll_icon.png"
+  roi: [0.0, 0.45, 0.55, 0.98]
+  threshold: 0.76
+  check_color: true
+
+scroll_click_retries: 2
+dialog_open_timeout_sec: 4.0
+
+# 確認已開啟每日任務視窗的文字備援
+dialog_marker:
+  type: "ocr"
+  ocr_text: ["每日任務", "成長任務", "活躍度", "每日任务"]
+  roi: [0.10, 0.05, 0.90, 0.35]
+
+# 2. 「全部領取」與「領取」按鈕設定（預設使用 OCR，可選截圖加速）
+max_claim_rounds: 6
+check_button_saturation: true
+button_min_saturation: 42.0
+
+claim_all_button:
+  type: "auto"
+  template: "daily_quests/btn_claim_all.png"
+  ocr_text: ["全部領取", "全部领取", "一鍵領取", "一键领取"]
+  roi: [0.05, 0.15, 0.95, 0.95]
+  threshold: 0.78
+
+claim_single_button:
+  type: "auto"
+  template: "daily_quests/btn_claim.png"
+  ocr_text: ["領取", "领取"]
+  # exact: true 確保只點「領取」，不會誤點「已領取」
+  exact: true
+  roi: [0.45, 0.15, 0.95, 0.92]
+  threshold: 0.78
+
+# 3. 領取後點擊任意位置退出獎勵畫面
+before_dismiss_min_sec: 0.75
+before_dismiss_max_sec: 1.1
+
+dismiss_reward_target:
+  type: "ocr"
+  ocr_text: ["點擊空白處", "點擊任意處", "點擊螢幕", "獲得獎勵", "点击空白处", "点击任意处"]
+  roi: [0.10, 0.15, 0.90, 0.98]
+
+# 當獎勵遮罩蓋住右上方 X 時，會點擊此安全空白位置退出；若要每次領取後無論如何都點一下，可設 true
+always_dismiss_after_claim: false
+dismiss_point: [0.50, 0.88]
+
+# 4. 右上方 X 關閉鈕（已從你的截圖裁切內建）
+close_max_clicks: 2
+close_wait_timeout_sec: 1.5
+close_button:
+  type: "template"
+  template: "daily_quests/btn_close_x.png"
+  roi: [0.65, 0.0, 1.0, 0.35]
+  threshold: 0.78
+  check_color: true
