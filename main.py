@@ -45,11 +45,27 @@ def cmd_list(app_config: AppConfig) -> int:
     return 0
 
 
-def cmd_check_window(app_config: AppConfig) -> int:
+def cmd_list_windows(app_config: AppConfig) -> int:
     controller = Win32Controller(app_config.window)
+    windows = controller.list_visible_windows()
+    print(f"\n目前偵測到的可見視窗（共 {len(windows)} 個）:")
+    print("-" * 100)
+    print(f"{'HWND':<12} {'程序 (Process)':<24} {'解析度':<13} {'位置':<16} 視窗標題")
+    print("-" * 100)
+    for w in windows:
+        size = f"{w.rect.width}x{w.rect.height}"
+        pos = f"({w.rect.left},{w.rect.top})"
+        print(f"{w.hwnd:<12} {w.process_name:<24} {size:<13} {pos:<16} {w.title}")
+    print("-" * 100)
+    return 0
+
+
+def cmd_check_window(args: argparse.Namespace, app_config: AppConfig) -> int:
+    controller = Win32Controller(app_config.window, hwnd_override=args.hwnd)
     if app_config.window.bring_to_front:
         controller.bring_to_front()
     rect = controller.get_window_rect()
+    info = controller.matched_window_info
     frame = controller.grab_frame()
     vision = VisionEngine(
         assets_dir=PROJECT_ROOT / app_config.assets_dir,
@@ -60,6 +76,9 @@ def cmd_check_window(app_config: AppConfig) -> int:
         ),
     )
     saved = vision.save_debug_frame(frame, "window_check")
+    if info:
+        print(f"鎖定視窗標題: '{info.title}'")
+        print(f"鎖定程序名稱: {info.process_name} (hwnd={info.hwnd})")
     print(f"視窗定位成功: {rect.width}x{rect.height} (left={rect.left}, top={rect.top})")
     print(
         f"基準解析度設定: {app_config.window.reference_width}x{app_config.window.reference_height}"
@@ -79,7 +98,9 @@ def cmd_run(args: argparse.Namespace, app_config: AppConfig) -> int:
     stop_monitor = EmergencyStopMonitor(app_config.emergency_stop_key)
     stop_monitor.start()
 
-    controller = Win32Controller(app_config.window, dry_run=args.dry_run)
+    controller = Win32Controller(
+        app_config.window, dry_run=args.dry_run, hwnd_override=args.hwnd
+    )
     vision = VisionEngine(
         assets_dir=PROJECT_ROOT / app_config.assets_dir,
         config=app_config.vision,
@@ -141,9 +162,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="列出所有已註冊的活動任務（Python 外掛 + YAML 流程）")
-    sub.add_parser("check-window", help="檢查 Win11 Google Play Games 視窗定位並儲存測試截圖")
+    sub.add_parser("list-windows", help="列出目前桌面上所有可見視窗（HWND、程序、尺寸與標題）")
+
+    chk_p = sub.add_parser("check-window", help="檢查 Win11 Google Play Games 視窗定位並儲存測試截圖")
+    chk_p.add_argument("--hwnd", type=int, default=None, help="手動指定視窗 HWND（可用 list-windows 查詢）")
 
     run_p = sub.add_parser("run", help="執行自動化任務")
+    run_p.add_argument("--hwnd", type=int, default=None, help="手動指定視窗 HWND（可用 list-windows 查詢）")
     run_p.add_argument(
         "--task",
         action="append",
@@ -169,8 +194,10 @@ def main(argv: list[str] | None = None) -> int:
         app_config = AppConfig.load(PROJECT_ROOT / args.config)
         if args.command == "list":
             return cmd_list(app_config)
+        if args.command == "list-windows":
+            return cmd_list_windows(app_config)
         if args.command == "check-window":
-            return cmd_check_window(app_config)
+            return cmd_check_window(args, app_config)
         if args.command == "run":
             return cmd_run(args, app_config)
     except AutoKingshotError as exc:

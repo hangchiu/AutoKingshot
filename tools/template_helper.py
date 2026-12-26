@@ -33,7 +33,9 @@ from core.models import AppConfig
 from core.vision import VisionEngine
 
 
-def _load_frame(app_config: AppConfig, image_path: str | None) -> np.ndarray:
+def _load_frame(
+    app_config: AppConfig, image_path: str | None, hwnd: int | None = None
+) -> np.ndarray:
     if image_path:
         raw = np.fromfile(image_path, dtype=np.uint8)
         frame = cv2.imdecode(raw, cv2.IMREAD_COLOR)
@@ -41,10 +43,13 @@ def _load_frame(app_config: AppConfig, image_path: str | None) -> np.ndarray:
             raise FileNotFoundError(f"無法讀取圖片: {image_path}")
         return frame
 
-    controller = Win32Controller(app_config.window)
+    controller = Win32Controller(app_config.window, hwnd_override=hwnd)
     if app_config.window.bring_to_front:
         controller.bring_to_front()
     rect = controller.get_window_rect()
+    info = controller.matched_window_info
+    if info:
+        print(f"已鎖定視窗: '{info.title}' ({info.process_name}, hwnd={info.hwnd})")
     print(f"已擷取遊戲視窗: {rect.width}x{rect.height} (螢幕位置 left={rect.left}, top={rect.top})")
     return controller.grab_frame()
 
@@ -127,6 +132,7 @@ def main() -> None:
         description="AutoKingshot 截圖範本與 ROI/OCR 輔助校準工具"
     )
     parser.add_argument("--config", default="config.yaml", help="主設定檔路徑")
+    parser.add_argument("--hwnd", type=int, default=None, help="手動指定視窗 HWND（可用 main.py list-windows 查詢）")
     parser.add_argument("--image", default=None, help="指定現有截圖檔（不指定則即時擷取遊戲視窗）")
     parser.add_argument(
         "--save",
@@ -146,7 +152,7 @@ def main() -> None:
     args = parser.parse_args()
 
     app_config = AppConfig.load(PROJECT_ROOT / args.config)
-    frame = _load_frame(app_config, args.image)
+    frame = _load_frame(app_config, args.image, hwnd=args.hwnd)
 
     if args.inspect:
         run_inspect_ocr(app_config, frame)

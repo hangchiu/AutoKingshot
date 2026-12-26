@@ -1,10 +1,36 @@
 # AutoKingshot 主設定檔 (Windows 11 + 電腦版 Google Play Games)
 
 window:
-  # 依序搜尋包含以下關鍵字的視窗標題
+  # 依序搜尋包含以下關鍵字的視窗標題（支援英文與台灣繁中名「奔奔王國」）
   title_keywords:
     - "Kingshot"
+    - "奔奔王國"
     - "Google Play Games"
+  # 電腦版 Google Play Games 實際遊戲畫面程序（最高優先）
+  preferred_processes:
+    - "crosvm.exe"
+  # 排除標題包含這些字樣的視窗（避免誤抓專案資料夾、VS Code 或瀏覽器）
+  exclude_title_keywords:
+    - "AutoKingshot"
+    - "Visual Studio Code"
+    - "PowerShell"
+    - "Command Prompt"
+    - "GitHub"
+  # 排除這些非遊戲程序
+  exclude_processes:
+    - "code.exe"
+    - "chrome.exe"
+    - "msedge.exe"
+    - "firefox.exe"
+    - "explorer.exe"
+    - "windowsterminal.exe"
+    - "powershell.exe"
+    - "pwsh.exe"
+    - "cmd.exe"
+    - "python.exe"
+    - "py.exe"
+  # 若想強制鎖定某個完全相符的視窗標題，可直接填入（先用 `python main.py list-windows` 查詢）
+  exact_title: ""
   # 基準截圖解析度（你的 Win11 GPGPC 視窗大小）
   # 若之後視窗大小略微變動，系統會自動按比例縮放範本與 ROI
   reference_resolution: [608, 1080]

@@ -94,11 +94,54 @@ class TaskReport:
     notifications: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class WindowInfo:
+    """Metadata for a discovered top-level desktop window."""
+
+    hwnd: int
+    title: str
+    process_name: str
+    rect: WindowRect
+
+
+DEFAULT_TITLE_KEYWORDS: list[str] = ["Kingshot", "奔奔王國", "Google Play Games"]
+DEFAULT_PREFERRED_PROCESSES: list[str] = ["crosvm.exe"]
+DEFAULT_EXCLUDE_TITLE_KEYWORDS: list[str] = [
+    "AutoKingshot",
+    "Visual Studio Code",
+    "PowerShell",
+    "Command Prompt",
+    "GitHub",
+]
+DEFAULT_EXCLUDE_PROCESSES: list[str] = [
+    "code.exe",
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "explorer.exe",
+    "windowsterminal.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    "python.exe",
+    "py.exe",
+    "antigravity.exe",
+]
+
+
 @dataclass
 class WindowConfig:
-    title_keywords: list[str] = field(
-        default_factory=lambda: ["Kingshot", "Google Play Games"]
+    title_keywords: list[str] = field(default_factory=lambda: list(DEFAULT_TITLE_KEYWORDS))
+    preferred_processes: list[str] = field(
+        default_factory=lambda: list(DEFAULT_PREFERRED_PROCESSES)
     )
+    exclude_title_keywords: list[str] = field(
+        default_factory=lambda: list(DEFAULT_EXCLUDE_TITLE_KEYWORDS)
+    )
+    exclude_processes: list[str] = field(
+        default_factory=lambda: list(DEFAULT_EXCLUDE_PROCESSES)
+    )
+    exact_title: str = ""
     reference_width: int = 608
     reference_height: int = 1080
     bring_to_front: bool = True
@@ -148,9 +191,17 @@ class AppConfig:
             raise ConfigError("window.reference_resolution must be [width, height]")
 
         window = WindowConfig(
-            title_keywords=list(
-                win_raw.get("title_keywords", ["Kingshot", "Google Play Games"])
+            title_keywords=list(win_raw.get("title_keywords", DEFAULT_TITLE_KEYWORDS)),
+            preferred_processes=list(
+                win_raw.get("preferred_processes", DEFAULT_PREFERRED_PROCESSES)
             ),
+            exclude_title_keywords=list(
+                win_raw.get("exclude_title_keywords", DEFAULT_EXCLUDE_TITLE_KEYWORDS)
+            ),
+            exclude_processes=list(
+                win_raw.get("exclude_processes", DEFAULT_EXCLUDE_PROCESSES)
+            ),
+            exact_title=str(win_raw.get("exact_title", "") or ""),
             reference_width=int(ref_res[0]),
             reference_height=int(ref_res[1]),
             bring_to_front=bool(win_raw.get("bring_to_front", True)),
