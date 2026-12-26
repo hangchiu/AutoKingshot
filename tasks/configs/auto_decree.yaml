@@ -71,8 +71,8 @@ cooldown_detection:
     - "auto_decree/cooldown_card.png"
     - "auto_decree/cooldown_detail.png"
   cooldown_template_threshold: 0.74
-  # 若列表卡片第一次漏判而點進法令詳情頁，進入後立即檢查詳情頁是否顯示「冷卻中」
-  detail_cooldown_roi: [0.05, 0.30, 0.95, 0.96]
+  # 若列表卡片第一次漏判而點進法令詳情頁，僅在下方按鈕區檢查「冷卻中」（避開上方規則說明的「冷卻時間」）
+  detail_cooldown_roi: [0.10, 0.68, 0.90, 0.96]
   detail_cooldown_templates:
     - "auto_decree/cooldown_detail.png"
     - "auto_decree/cooldown_card.png"

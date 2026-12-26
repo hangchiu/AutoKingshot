@@ -14,14 +14,20 @@ from core.models import MatchResult, ROI, VisionConfig
 
 logger = logging.getLogger(__name__)
 
-# Patterns that commonly indicate an active cooldown timer in Traditional/Simplified Chinese UI
+# Patterns that indicate an active cooldown state or live countdown timer
 DEFAULT_COOLDOWN_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\d{1,2}\s*:\s*\d{2}"),  # e.g. 05:23:10 or 12:34
     re.compile(r"\d+\s*[時小时]\s*\d*"),  # e.g. 12時30分
     re.compile(r"\d+\s*[分]\s*\d*\s*[秒]?"),  # e.g. 30分12秒
     re.compile(r"\d+\s*[hHmMsS]\s*\d*[mMsS]?"),  # e.g. 12h 30m
-    re.compile(r"冷卻|冷却"),
+    re.compile(r"冷卻中|冷却中"),
 ]
+
+# Static rule-description phrases (e.g. "冷卻時間：24小時") that must NOT be treated as active cooldown
+_STATIC_COOLDOWN_RULE_RE = re.compile(
+    r"冷卻時間|冷却时间|冷卻時長|冷却时长|冷卻間隔|冷却间隔"
+)
+_LIVE_COOLDOWN_OVERRIDE_RE = re.compile(r"冷卻中|冷却中|\d{1,2}\s*:\s*\d{2}")
 
 
 def _normalize_text(text: str) -> str:
@@ -377,8 +383,13 @@ class VisionEngine:
 
     @staticmethod
     def is_cooldown_text(text: str) -> bool:
-        """Return True if OCR text looks like a countdown timer or cooldown label."""
+        """Return True if OCR text looks like an active cooldown label or live countdown timer.
+
+        Excludes static rule descriptions such as '冷卻時間：24小時'.
+        """
         if not text:
+            return False
+        if _STATIC_COOLDOWN_RULE_RE.search(text) and not _LIVE_COOLDOWN_OVERRIDE_RE.search(text):
             return False
         return any(pattern.search(text) for pattern in DEFAULT_COOLDOWN_PATTERNS)
 

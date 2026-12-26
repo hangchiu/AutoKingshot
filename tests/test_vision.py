@@ -94,7 +94,12 @@ def test_cooldown_detection_by_saturation_and_ocr_timer(tmp_path: Path) -> None:
     # OCR timer patterns
     assert VisionEngine.is_cooldown_text("05:23:10") is True
     assert VisionEngine.is_cooldown_text("冷卻中 12時30分") is True
+    assert VisionEngine.is_cooldown_text("冷卻中") is True
     assert VisionEngine.is_cooldown_text("立即生產") is False
+    # Static rule descriptions must NOT be misclassified as active cooldown
+    assert VisionEngine.is_cooldown_text("冷卻時間：24小時") is False
+    assert VisionEngine.is_cooldown_text("冷卻時間 1天") is False
+    assert VisionEngine.is_cooldown_text("技能冷卻時間") is False
 
 
 def test_ocr_output_supports_v2_and_legacy_formats(tmp_path: Path) -> None:

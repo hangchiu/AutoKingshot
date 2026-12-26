@@ -388,10 +388,10 @@ class AutoDecreeTask(BaseTask):
         frame: np.ndarray,
         cfg: dict[str, Any],
     ) -> tuple[bool, str]:
-        """Detect '冷卻中' inside the decree detail screen (fallback if card check missed)."""
+        """Detect '冷卻中' in the bottom action area of the decree detail screen."""
         cd_cfg = cfg.get("cooldown_detection", {})
         detail_roi = ROI.from_list(
-            cd_cfg.get("detail_cooldown_roi", [0.05, 0.30, 0.95, 0.96])
+            cd_cfg.get("detail_cooldown_roi", [0.10, 0.68, 0.90, 0.96])
         )
         detail_templates: list[str] = list(
             cd_cfg.get(
@@ -448,6 +448,10 @@ class AutoDecreeTask(BaseTask):
                 "threshold": 0.78,
             },
         )
+        cd_cfg = cfg.get("cooldown_detection", {})
+        check_pub_sat = bool(cd_cfg.get("check_publish_button_saturation", True))
+        min_pub_sat = float(cd_cfg.get("publish_min_saturation", 45.0))
+
         timeout = float(cfg.get("publish_wait_timeout_sec", 3.0))
         poll = 0.25
         waited = 0.0
@@ -455,36 +459,34 @@ class AutoDecreeTask(BaseTask):
         frame = ctx.grab()
 
         while True:
-            # First check if the newly opened detail page shows '冷卻中'
+            # 1. Check for an active '頒布/發佈' button FIRST (if visible & bright, decree is ready)
+            candidate_pub = ctx.find_target(frame, pub_spec)
+            if candidate_pub is not None:
+                if check_pub_sat:
+                    pub_sat = ctx.vision.compute_region_saturation(frame, candidate_pub.box)
+                    if pub_sat < min_pub_sat:
+                        return (
+                            "cooldown",
+                            f"頒布/發佈按鈕呈灰階不可點擊狀態 (saturation={pub_sat:.1f} < {min_pub_sat:.1f})",
+                        )
+                pub_match = candidate_pub
+                break
+
+            # 2. Otherwise check if the bottom action area shows '冷卻中'
             is_detail_cd, detail_reason = self._check_detail_cooldown(ctx, frame, cfg)
             if is_detail_cd:
                 if ctx.debug_save:
                     ctx.vision.save_debug_frame(frame, f"auto_decree_detail_cd_{decree_name}")
                 return "cooldown", detail_reason
 
-            pub_match = ctx.find_target(frame, pub_spec)
-            if pub_match is not None:
-                break
             if waited >= timeout:
                 break
             ctx.humanizer.sleep(poll)
             waited += poll
             frame = ctx.grab()
 
-        cd_cfg = cfg.get("cooldown_detection", {})
-
         if pub_match is None:
             return "not_found", "未偵測到頒布/發佈按鈕"
-
-        # Verify the publish button itself is NOT grayed out / disabled
-        if bool(cd_cfg.get("check_publish_button_saturation", True)):
-            min_pub_sat = float(cd_cfg.get("publish_min_saturation", 45.0))
-            pub_sat = ctx.vision.compute_region_saturation(frame, pub_match.box)
-            if pub_sat < min_pub_sat:
-                return (
-                    "cooldown",
-                    f"頒布/發佈按鈕呈灰階不可點擊狀態 (saturation={pub_sat:.1f} < {min_pub_sat:.1f})",
-                )
 
         if ctx.debug_save:
             ctx.vision.save_debug_frame(frame, f"auto_decree_publish_{decree_name}", [pub_match])

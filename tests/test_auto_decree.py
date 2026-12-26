@@ -556,3 +556,33 @@ def test_auto_decree_detail_cooldown_clicks_top_left_back_to_list_and_continues(
     assert report.details["returned_to_town"] is True
     assert game.screen == "city"
     assert any("無閒置法令" in m for m in notifier.history)
+
+
+def test_auto_decree_ignores_rule_description_cooldown_time_text(tmp_path: Path) -> None:
+    """Rule description text like '冷卻時間：24小時' must NOT block publishing an active decree."""
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": True,
+            "efficient_work": False,
+        },
+    )
+    ctx, _, _ = _build_ctx(tmp_path, game)
+    # Enable fake OCR returning the rule description text '冷卻時間：24小時' on the detail screen
+    ctx.vision = VisionEngine(
+        assets_dir=tmp_path,
+        config=VisionConfig(enable_ocr=True, ocr_upscale_factor=1.0),
+        reference_size=(608, 1080),
+        ocr_backend=lambda _img: [
+            [[[10, 10], [180, 10], [180, 34], [10, 34]], "冷卻時間：24小時", 0.98]
+        ],
+    )
+    ctx.task_config["cooldown_detection"]["use_ocr_timer"] = True
+    ctx.task_config["cooldown_detection"]["use_card_saturation"] = True
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == ["efficient_work"]
+    assert report.details["published"] == ["效率工作"]
