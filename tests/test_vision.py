@@ -95,3 +95,38 @@ def test_cooldown_detection_by_saturation_and_ocr_timer(tmp_path: Path) -> None:
     assert VisionEngine.is_cooldown_text("05:23:10") is True
     assert VisionEngine.is_cooldown_text("冷卻中 12時30分") is True
     assert VisionEngine.is_cooldown_text("立即生產") is False
+
+
+def test_ocr_output_supports_v2_and_legacy_formats(tmp_path: Path) -> None:
+    frame = np.full((1080, 608, 3), 20, dtype=np.uint8)
+
+    # Modern rapidocr v2/v3 RapidOCROutput-like object
+    class FakeV2Output:
+        boxes = np.array([[[20.0, 40.0], [180.0, 40.0], [180.0, 80.0], [20.0, 80.0]]])
+        txts = ("立即生產",)
+        scores = (0.97,)
+
+    vision_v2 = VisionEngine(
+        assets_dir=tmp_path,
+        config=VisionConfig(enable_ocr=True, ocr_upscale_factor=2.0),
+        ocr_backend=lambda _img: FakeV2Output(),
+    )
+    m_v2 = vision_v2.find_text(frame, "立即生產")
+    assert m_v2 is not None
+    assert m_v2.label == "立即生產"
+    assert m_v2.x == 10 and m_v2.y == 20 and m_v2.width == 80 and m_v2.height == 20
+
+    # Legacy rapidocr_onnxruntime (items, elapse) tuple
+    legacy_out = (
+        [[[[20.0, 40.0], [180.0, 40.0], [180.0, 80.0], [20.0, 80.0]], "發佈", 0.95]],
+        [0.01],
+    )
+    vision_v1 = VisionEngine(
+        assets_dir=tmp_path,
+        config=VisionConfig(enable_ocr=True, ocr_upscale_factor=2.0),
+        ocr_backend=lambda _img: legacy_out,
+    )
+    m_v1 = vision_v1.find_text(frame, "發佈")
+    assert m_v1 is not None
+    assert m_v1.label == "發佈"
+

@@ -16,8 +16,11 @@
 ## 快速開始（Windows 11）
 
 ### 1. 安裝依賴
-建議使用 Python 3.11 或 3.12：
+建議使用 **Python 3.12 ～ 3.14**（可完整啟用 RapidOCR 文字辨識；若使用 Python 3.15 因 `onnxruntime` 尚未釋出 `cp315` wheel，系統會自動跳過 OCR 並僅使用 OpenCV 範本比對）：
 ```powershell
+# 若系統預設為 Python 3.15，可用 py launcher 指定 Python 3.12 或 3.13 建立虛擬環境：
+# winget install Python.Python.3.12
+# py -3.12 -m venv .venv
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt

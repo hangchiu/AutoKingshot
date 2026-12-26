@@ -180,20 +180,58 @@ class VisionEngine:
         if not self.config.enable_ocr:
             return None
 
-        try:
-            from rapidocr_onnxruntime import RapidOCR
+        # Prefer modern `rapidocr` (supports Python 3.11-3.14), fall back to legacy `rapidocr_onnxruntime`
+        for mod_name in ("rapidocr", "rapidocr_onnxruntime"):
+            try:
+                module = __import__(mod_name, fromlist=["RapidOCR"])
+                rapid_cls = getattr(module, "RapidOCR")
+                self._ocr_engine = rapid_cls()
+                logger.info("RapidOCR 引擎初始化完成 (%s)。", mod_name)
+                return self._ocr_engine
+            except ImportError:
+                continue
+            except Exception as exc:
+                logger.warning("RapidOCR (%s) 初始化失敗: %s", mod_name, exc)
+                self._ocr_engine = None
+                return None
 
-            self._ocr_engine = RapidOCR()
-            logger.info("RapidOCR 引擎初始化完成。")
-        except ImportError:
-            logger.warning(
-                "未安裝 rapidocr-onnxruntime，OCR 辨識已停用（僅使用範本比對）。"
-            )
-            self._ocr_engine = None
-        except Exception as exc:
-            logger.warning("RapidOCR 初始化失敗: %s", exc)
-            self._ocr_engine = None
-        return self._ocr_engine
+        logger.warning(
+            "未安裝 rapidocr / onnxruntime（註：Python 3.15 尚無 onnxruntime wheel），"
+            "OCR 辨識已停用，將僅使用 OpenCV 範本比對與飽和度偵測。"
+        )
+        self._ocr_engine = None
+        return None
+
+    @staticmethod
+    def _extract_ocr_items(
+        raw_output: Any,
+    ) -> list[tuple[Any, str, float]]:
+        """Normalize output from rapidocr v2/v3 (RapidOCROutput) or legacy tuple format."""
+        if raw_output is None:
+            return []
+
+        # Modern `rapidocr` returns RapidOCROutput with .boxes / .txts / .scores
+        if hasattr(raw_output, "txts") and hasattr(raw_output, "boxes"):
+            boxes = raw_output.boxes
+            txts = raw_output.txts
+            scores = getattr(raw_output, "scores", None)
+            if boxes is None or txts is None:
+                return []
+            if scores is None:
+                scores = [1.0] * len(txts)
+            return [
+                (box, str(txt), float(score))
+                for box, txt, score in zip(boxes, txts, scores)
+            ]
+
+        # Legacy `rapidocr_onnxruntime` returns (items, elapse) where items is [[box, text, score], ...]
+        if isinstance(raw_output, tuple):
+            items = raw_output[0]
+        else:
+            items = raw_output
+        if not items:
+            return []
+        return [(item[0], str(item[1]), float(item[2])) for item in items]
 
     def scan_texts(
         self,
@@ -223,18 +261,17 @@ class VisionEngine:
             scale = 1.0
 
         if self._custom_ocr_backend is not None:
-            raw_items = self._custom_ocr_backend(crop_for_ocr)
+            raw_items = self._extract_ocr_items(self._custom_ocr_backend(crop_for_ocr))
         else:
-            raw_items, _ = engine(crop_for_ocr)
+            raw_items = self._extract_ocr_items(engine(crop_for_ocr))
 
         if not raw_items:
             return []
 
         matches: list[MatchResult] = []
-        for item in raw_items:
-            box, text, score = item[0], str(item[1]), float(item[2])
-            xs = [pt[0] / scale for pt in box]
-            ys = [pt[1] / scale for pt in box]
+        for box, text, score in raw_items:
+            xs = [float(pt[0]) / scale for pt in box]
+            ys = [float(pt[1]) / scale for pt in box]
             bx1 = rx1 + int(round(min(xs)))
             by1 = ry1 + int(round(min(ys)))
             bx2 = rx1 + int(round(max(xs)))
