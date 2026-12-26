@@ -16,7 +16,7 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `auto_decree/decree_accelerate_construction.png` | 「加速建造」法令項目圖示/標題 | 選填（未截圖時會自動用 OCR 找「加速建造」） |
 | `auto_decree/decree_efficient_work.png` | 「效率工作」法令項目圖示/標題 | 選填（未截圖時會自動用 OCR 找「效率工作」） |
 | `auto_decree/decree_window_title.png` | 天秤視窗頂部標題 | 選填（未截圖時會用 OCR 判斷） |
-| `auto_decree/btn_close.png` | 關閉視窗的 `X` 按鈕 | 選填（啟用 `close_after_done` 時使用） |
+| `auto_decree/btn_back.png` | 法令頁面左上「上一頁箭頭」（返回城鎮主畫面） | **已內建** |
 
 ## `online_reward`（線上獎勵）範本清單
 

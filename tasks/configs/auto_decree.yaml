@@ -98,10 +98,13 @@ detail_close_button:
   roi: [0.70, 0.05, 0.98, 0.35]
   threshold: 0.80
 
-# 執行完成後是否自動關閉天秤選擇視窗
-close_after_done: false
+# 執行完成／無閒置法令後，自動點擊「上一頁箭頭」回到城鎮主畫面
+close_after_done: true
+close_max_clicks: 2
+close_wait_timeout_sec: 1.5
 close_button:
   type: "template"
-  template: "auto_decree/btn_close.png"
-  roi: [0.0, 0.0, 1.0, 0.25]
-  threshold: 0.80
+  template: "auto_decree/btn_back.png"
+  roi: [0.0, 0.0, 0.50, 0.25]
+  threshold: 0.78
+  check_color: true

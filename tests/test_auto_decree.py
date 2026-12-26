@@ -92,9 +92,16 @@ class SimulatedKingshotGame:
             assets_dir / "auto_decree/decree_efficient_work.png",
             self.tpl_decrees["efficient_work"],
         )
+        real_back = cv2.imread(
+            str(Path(__file__).resolve().parent.parent / "assets/auto_decree/btn_back.png")
+        )
+        assert real_back is not None
+        self.tpl_back = real_back
+        _save_png(assets_dir / "auto_decree/btn_back.png", self.tpl_back)
 
         # Layout coordinates on 608x1080
         self.scales_pos = (520, 180)  # (x, y)
+        self.back_pos = (16, 24)
         self.title_pos = (214, 110)
         self.decree_positions = {
             "urgent_production": (70, 310),
@@ -112,7 +119,11 @@ class SimulatedKingshotGame:
             frame[y : y + h, x : x + w] = self.tpl_scales
             return frame
 
-        # Decree list or detail view shows the title + cards
+        # Decree list or detail view shows the back arrow + title + cards
+        bx, by = self.back_pos
+        bh_back, bw_back = self.tpl_back.shape[:2]
+        frame[by : by + bh_back, bx : bx + bw_back] = self.tpl_back
+
         tx, ty = self.title_pos
         th, tw = self.tpl_title.shape[:2]
         frame[ty : ty + th, tx : tx + tw] = self.tpl_title
@@ -166,6 +177,9 @@ class SimulatedKingshotGame:
                 return
 
         if self.screen == "decree_list":
+            if self._hit(x, y, self.back_pos, self.tpl_back.shape[:2]):
+                self.screen = "city"
+                return
             for key, pos in self.decree_positions.items():
                 if self._hit(x, y, pos, self.tpl_decrees[key].shape[:2]):
                     self.selected_decree = key
@@ -344,3 +358,31 @@ def test_auto_decree_respects_emergency_stop(tmp_path: Path) -> None:
 
     with pytest.raises(StopRequested):
         AutoDecreeTask().run(ctx)
+
+
+def test_auto_decree_clicks_back_arrow_to_return_to_town(tmp_path: Path) -> None:
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": True,
+            "efficient_work": True,
+        },
+    )
+    ctx, _, notifier = _build_ctx(tmp_path, game)
+    ctx.task_config["close_after_done"] = True
+    ctx.task_config["close_wait_timeout_sec"] = 0.4
+    ctx.task_config["close_button"] = {
+        "type": "template",
+        "template": "auto_decree/btn_back.png",
+        "roi": [0.0, 0.0, 0.50, 0.25],
+        "threshold": 0.78,
+        "check_color": True,
+    }
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert any("無閒置法令" in msg for msg in notifier.history)
+    assert report.details["returned_to_town"] is True
+    assert game.screen == "city"

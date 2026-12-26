@@ -135,11 +135,7 @@ class AutoDecreeTask(BaseTask):
                 not_found.append(f"{name}(未見發佈鈕)")
                 self._dismiss_detail_if_needed(ctx, cfg)
 
-        # 3. Close decree window if configured
-        if cfg.get("close_after_done", False):
-            self._close_decree_window(ctx, cfg)
-
-        # 4. Notify user when all available decrees are completed or all are on cooldown
+        # 3. Notify user when all available decrees are completed or all are on cooldown
         notifications: list[str] = []
         all_processed_or_cd = len(not_found) == 0
         if published:
@@ -174,6 +170,11 @@ class AutoDecreeTask(BaseTask):
             ctx.notifier.notify("自動點擊法令", notice)
             notifications.append(notice)
 
+        # 4. Return to main town screen via back arrow (上一頁箭頭) when done
+        returned_to_town = False
+        if cfg.get("close_after_done", True):
+            returned_to_town = self._close_decree_window(ctx, cfg)
+
         return TaskReport(
             task_name=self.name,
             success=True,
@@ -182,6 +183,7 @@ class AutoDecreeTask(BaseTask):
                 "published": published,
                 "cooldown": cooldown_list,
                 "not_found": not_found,
+                "returned_to_town": returned_to_town,
             },
             notifications=notifications,
         )
@@ -433,13 +435,33 @@ class AutoDecreeTask(BaseTask):
             ctx.click_match(match)
             ctx.humanizer.random_delay(0.3, 0.5)
 
-    def _close_decree_window(self, ctx: TaskContext, cfg: dict[str, Any]) -> None:
+    def _close_decree_window(self, ctx: TaskContext, cfg: dict[str, Any]) -> bool:
         close_spec = cfg.get("close_button")
         if not close_spec:
-            return
-        frame = ctx.grab()
-        match = ctx.find_target(frame, close_spec)
-        if match is not None:
-            logger.info("[auto_decree] 關閉天秤選擇視窗。")
+            return False
+
+        max_clicks = int(cfg.get("close_max_clicks", 2))
+        wait_timeout = float(cfg.get("close_wait_timeout_sec", 1.5))
+        clicked_any = False
+
+        for step in range(1, max_clicks + 1):
+            timeout = wait_timeout if step == 1 else 0.5
+            match, frame = ctx.wait_for_target(close_spec, timeout_sec=timeout, poll_sec=0.25)
+            if match is None:
+                break
+
+            logger.info(
+                "[auto_decree] 點擊上一頁箭頭返回城鎮主畫面 (第 %d 次, conf=%.2f, pos=%s)",
+                step,
+                match.confidence,
+                match.center,
+            )
+            if ctx.debug_save:
+                ctx.vision.save_debug_frame(frame, f"auto_decree_back_to_town_{step}", [match])
             ctx.click_match(match)
-            ctx.humanizer.random_delay(0.35, 0.6)
+            clicked_any = True
+            ctx.humanizer.random_delay(0.45, 0.75)
+
+        if not clicked_any:
+            logger.warning("[auto_decree] 未偵測到上一頁箭頭（可能已在城鎮主畫面）。")
+        return clicked_any
