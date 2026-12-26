@@ -83,3 +83,15 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `online_reward/tab_daily.png` | 側邊欄「日常」分頁（複用） | **已內建** |
 | `gourmet_feast/btn_gourmet_feast.png` | 日常清單中的「美食大餐」標題範本（亦支援 OCR 備援） | **已內建** |
 | `gourmet_feast/left_arrow_close.png` | 側邊欄收合左箭頭 `<`（找不到美食大餐時點擊關閉選單） | **已內建** |
+
+## `fountain_of_life`（生命之泉）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `online_reward/left_arrow.png` | 主城左側展開箭頭（複用） | **已內建** |
+| `online_reward/tab_daily.png` | 側邊欄「日常」分頁（複用） | **已內建** |
+| `fountain_of_life/left_arrow_close.png` | 側邊欄展開後的收合用左箭頭（無生命之泉時點擊關閉） | **已內建** |
+| `fountain_of_life/fountain_icon.png` | 「日常」清單中生命之泉左側青綠色水滴圓形圖示（去背景） | **已內建** |
+| `fountain_of_life/fountain_title.png` | 「日常」清單中的「生命之泉」標題文字（亦支援 OCR 備援） | **已內建** |
+| `fountain_of_life/water_drop.png` | 生命之泉畫面中的亮綠底藍色水滴 icon（去外部背景） | **已內建** |
+| `auto_decree/btn_back.png` | 左上角左箭頭返回主城（複用） | **已內建** |

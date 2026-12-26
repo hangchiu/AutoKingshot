@@ -1,0 +1,109 @@
+# 生命之泉 (fountain_of_life) 任務設定檔
+# 基準解析度：608x1080
+# 流程：
+#   1. 點擊左側箭頭展開選單（若側邊欄已展開則跳過）
+#   2. 點擊「日常」分頁
+#   3. 判斷是否有「生命之泉」，有則點擊進入
+#   4. 若沒有「生命之泉」，則再次點擊左側箭頭關閉選單
+#   5. 點擊畫面中全部水滴 icon（逐一重掃直到全部收集完畢）
+#   6. 點擊左上角左箭頭回到主城鎮畫面
+
+task_name: "fountain_of_life"
+kind: "plugin"
+description: "點擊左側箭頭 -> 日常 -> 判斷生命之泉（有則點擊，無則點左側箭頭關閉）-> 點擊全部水滴 icon -> 左上左箭頭回主城"
+
+# 1. 主城左側邊緣的展開箭頭（複用已內建範本）
+left_arrow:
+  type: "template"
+  template: "online_reward/left_arrow.png"
+  roi: [0.0, 0.15, 0.15, 0.85]
+  threshold: 0.78
+
+left_arrow_retries: 2
+sidebar_open_timeout_sec: 3.5
+
+# 2. 側邊欄內的「日常」分頁（複用已內建範本 + OCR 備援）
+daily_tab:
+  type: "auto"
+  template: "online_reward/tab_daily.png"
+  ocr_text: ["日常"]
+  roi: [0.0, 0.15, 0.70, 0.70]
+  threshold: 0.78
+
+# 3. 「日常」清單中的「生命之泉」項目（優先比對不透明青綠色水滴圓圖示，次之比對標題範本與 OCR）
+fountain_item:
+  type: "any"
+  targets:
+    - type: "template"
+      template: "fountain_of_life/fountain_icon.png"
+      roi: [0.0, 0.18, 0.75, 0.88]
+      threshold: 0.80
+      check_color: true
+      max_color_diff: 35.0
+    - type: "template"
+      template: "fountain_of_life/fountain_title.png"
+      roi: [0.0, 0.18, 0.75, 0.88]
+      threshold: 0.78
+    - type: "ocr"
+      ocr_text: ["生命之泉"]
+      roi: [0.0, 0.18, 0.75, 0.88]
+
+item_find_timeout_sec: 2.5
+
+# 4. 若沒有「生命之泉」，再次點擊左側箭頭關閉（依序嘗試收合方向左箭頭與原展開箭頭，皆未命中才退回右側空白處）
+sidebar_close_arrows:
+  - type: "template"
+    template: "fountain_of_life/left_arrow_close.png"
+    roi: [0.0, 0.15, 0.92, 0.85]
+    threshold: 0.76
+  - type: "template"
+    template: "online_reward/left_arrow.png"
+    roi: [0.0, 0.15, 0.92, 0.85]
+    threshold: 0.76
+
+fallback_collapse_click: true
+sidebar_collapse_point: [0.85, 0.50]
+
+# 點擊「生命之泉」後的場景切換等待時間
+after_enter_min_sec: 0.9
+after_enter_max_sec: 1.4
+scene_load_timeout_sec: 4.0
+
+# 5. 生命之泉畫面中的水滴 icon（已裁切去除外部背景，僅保留純亮綠底＋藍色水滴）
+water_drop:
+  template: "fountain_of_life/water_drop.png"
+  roi: [0.02, 0.08, 0.98, 0.92]
+  threshold: 0.75
+  check_color: true
+  max_color_diff: 40.0
+  min_distance: 32
+
+water_drop_initial_timeout_sec: 2.0
+rescan_after_empty_sec: 0.6
+after_drop_click_min_sec: 0.35
+after_drop_click_max_sec: 0.60
+max_drop_clicks: 30
+max_same_spot_clicks: 2
+same_spot_radius_px: 24
+
+# 可選：若點擊水滴後彈出獎勵提示遮罩，自動點擊關閉
+dismiss_reward_target:
+  type: "ocr"
+  ocr_text: ["點擊空白處", "點擊任意處", "點擊螢幕", "点击空白处", "点击任意处"]
+  roi: [0.10, 0.65, 0.90, 0.98]
+
+# 6. 點擊左上角左箭頭回到主城鎮畫面（複用已內建範本）
+return_to_town: true
+back_max_clicks: 2
+back_wait_timeout_sec: 1.5
+back_buttons:
+  - type: "template"
+    template: "auto_decree/btn_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.76
+    check_color: true
+  - type: "template"
+    template: "auto_decree/btn_detail_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.76
+    check_color: true
