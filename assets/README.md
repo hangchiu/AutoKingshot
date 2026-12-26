@@ -32,3 +32,16 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | 檔名 | 說明 | 狀態 / 必要性 |
 | :--- | :--- | :--- |
 | `alliance_help/btn_help.png` | 主城「聯盟互助」握手圖示（已去右上人數徽章與背景） | **已內建** |
+
+## `pet_treasure`（寵物尋寶）範本清單
+
+> 左側箭頭、日常分頁、左上返回箭頭皆直接複用已內建圖檔，其餘按鈕預設由 OCR 辨識，不需額外截圖即可執行；若想加速或避免 OCR 誤差可選擇性擷取以下圖片：
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `online_reward/left_arrow.png` | 主城左側展開箭頭（複用） | **已內建** |
+| `online_reward/tab_daily.png` | 側邊欄「日常」分頁（複用） | **已內建** |
+| `auto_decree/btn_back.png` | 左上方左箭頭返回主城（複用） | **已內建** |
+| `pet_treasure/btn_pet_treasure.png` | 日常清單中的「寵物尋寶」項目 | 選填（預設 OCR 辨識） |
+| `pet_treasure/btn_claim_all.png` | 寵物尋寶內的「全部領取」按鈕 | 選填（預設 OCR 辨識） |
+| `pet_treasure/btn_quick_hunt.png` | 寵物尋寶內的「快速尋寶」按鈕 | 選填（預設 OCR 辨識） |
