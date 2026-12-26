@@ -69,6 +69,7 @@ beep_on_notify: true
 # 未來新增活動後，只要把任務名稱加入這裡即可啟用
 enabled_tasks:
   - "auto_decree"
+  - "online_reward"
   # - "example_daily_claim"
 
 assets_dir: "assets"
