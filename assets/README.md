@@ -26,3 +26,9 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `online_reward/tab_daily.png` | 側邊欄「日常」分頁（已去紅點） | **已內建** |
 | `online_reward/system_arrow.png` | 點擊線上獎勵後出現的「系統圖示箭頭」 | **必填**（請用 `template_helper.py --save online_reward/system_arrow.png` 擷取） |
 | `online_reward/btn_online_reward.png` | 「日常」清單中的「線上獎勵」項目圖示 | 選填（未截圖時會自動用 OCR 辨識「線上獎勵」） |
+
+## `alliance_help`（聯盟互助）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `alliance_help/btn_help.png` | 主城「聯盟互助」握手圖示（已去右上人數徽章與背景） | **已內建** |

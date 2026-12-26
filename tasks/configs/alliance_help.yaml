@@ -1,0 +1,42 @@
+# 聯盟互助 (alliance_help) 任務設定檔（免寫 Python 的 YAML 宣告式流程）
+# 基準解析度：608x1080
+# 流程：
+#   1. 檢查畫面上是否出現「聯盟互助」握手氣泡圖示（已裁切去除右上數字徽章與背景，任何互助人數皆可辨識）
+#   2. 若出現則點擊，並重複直到圖示消失（若短時間有新互助請求會一併點完）
+#   3. 結束後通知結果（若當下無人請求互助亦正常結束）
+
+task_name: "alliance_help"
+kind: "workflow"
+description: "自動偵測並點擊主城畫面上的「聯盟互助」握手圖示"
+entry: "check_start"
+max_steps: 12
+
+nodes:
+  check_start:
+    action: "noop"
+    next: ["click_help", "no_help_notify"]
+
+  click_help:
+    detect:
+      type: "template"
+      template: "alliance_help/btn_help.png"
+      # 聯盟互助氣泡通常出現在中下～右側區域，預設全畫面搜尋以確保不同縮放/位置皆可命中
+      roi: [0.0, 0.15, 1.0, 0.95]
+      threshold: 0.78
+      check_color: true
+    action: "click_match"
+    # 點擊後等待約 0.9 秒讓互助氣泡消失，若還有新互助則繼續點
+    delay_after_sec: 0.9
+    loop_until_gone: true
+    timeout_sec: 1.5
+    next: ["done_notify"]
+
+  done_notify:
+    action: "notify"
+    message: "已完成聯盟互助點擊"
+    next: []
+
+  no_help_notify:
+    action: "notify"
+    message: "目前畫面上無可點擊的聯盟互助圖示"
+    next: []

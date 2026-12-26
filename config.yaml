@@ -70,6 +70,7 @@ beep_on_notify: true
 enabled_tasks:
   - "auto_decree"
   - "online_reward"
+  - "alliance_help"
   # - "example_daily_claim"
 
 assets_dir: "assets"
