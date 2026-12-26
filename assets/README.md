@@ -95,3 +95,16 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `fountain_of_life/fountain_title.png` | 「日常」清單中的「生命之泉」標題文字（亦支援 OCR 備援） | **已內建** |
 | `fountain_of_life/water_drop.png` | 生命之泉畫面中的亮綠底藍色水滴 icon（去外部背景） | **已內建** |
 | `auto_decree/btn_back.png` | 左上角左箭頭返回主城（複用） | **已內建** |
+
+## `rebel_idle_reward`（討伐叛軍掛機收益）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `online_reward/left_arrow.png` | 主城左側展開箭頭（複用） | **已內建** |
+| `online_reward/tab_daily.png` | 側邊欄「日常」分頁（複用） | **已內建** |
+| `rebel_idle_reward/left_arrow_close.png` | 展開後側邊欄收合箭頭 `<`（水平鏡像） | **已內建** |
+| `rebel_idle_reward/btn_claim_first.png` | 第一個「領取」按鈕（已去外緣背景；無指引手指時自動切換 OCR 備援） | **已內建** |
+| `rebel_idle_reward/btn_claim_second.png` | 掛機收益彈窗第二個亮綠色「領取」按鈕（純綠底裁切＋OCR 備援） | **已內建** |
+| `pet_skill/btn_close_x.png` | 掛機收益視窗右上角 `X` 關閉鈕（複用） | **已內建** |
+| `auto_decree/btn_back.png` | 左上角左箭頭返回主城鎮畫面（複用） | **已內建** |
+| `rebel_idle_reward/btn_rebel_idle.png` | 日常清單中的「討伐叛軍掛機收益」項目 | 選填（預設 OCR 辨識） |

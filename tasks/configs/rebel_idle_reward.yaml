@@ -1,0 +1,137 @@
+# 討伐叛軍掛機收益 (rebel_idle_reward) 任務設定檔
+# 基準解析度：608x1080
+# 流程：
+#   1. 點擊左側箭頭（若側邊欄已展開則跳過）
+#   2. 點擊「日常」分頁
+#   3. 判斷是否有「討伐叛軍掛機收益」：有則點擊；沒有則再次點擊左側箭頭關閉選單
+#   4. 進入後先點第一個「領取」，再點第二個「領取」
+#   5. 點選右上角 X 關閉掛機收益視窗
+#   6. 點選左上角左箭頭回到主城鎮畫面
+
+task_name: "rebel_idle_reward"
+kind: "plugin"
+description: "左側箭頭 -> 日常 -> 討伐叛軍掛機收益 -> 第一個領取 -> 第二個領取 -> 右上 X -> 左上左箭頭回主城"
+
+# 1. 主城左側邊緣展開箭頭（複用已內建範本）
+left_arrow:
+  type: "template"
+  template: "online_reward/left_arrow.png"
+  roi: [0.0, 0.15, 0.15, 0.85]
+  threshold: 0.78
+
+left_arrow_retries: 2
+sidebar_open_timeout_sec: 3.5
+
+# 2. 側邊欄內的「日常」分頁（複用已內建範本 + OCR 備援）
+daily_tab:
+  type: "auto"
+  template: "online_reward/tab_daily.png"
+  ocr_text: ["日常"]
+  roi: [0.0, 0.15, 0.70, 0.70]
+  threshold: 0.78
+
+# 3. 「日常」清單中的「討伐叛軍掛機收益」項目（預設使用 OCR，可選截圖加速）
+rebel_idle_item:
+  type: "auto"
+  template: "rebel_idle_reward/btn_rebel_idle.png"
+  ocr_text:
+    - "討伐叛軍掛機收益"
+    - "叛軍掛機收益"
+    - "討伐叛軍掛機"
+    - "掛機收益"
+    - "讨伐叛军挂机收益"
+    - "挂机收益"
+  roi: [0.0, 0.18, 0.75, 0.88]
+  threshold: 0.78
+
+item_find_timeout_sec: 2.5
+# 掛機收益旁可能顯示已累積時間（非冷卻倒數），預設關閉倒數跳過檢查
+check_countdown_before_click: false
+countdown_box_expand: [0.02, 0.02, 0.35, 0.03]
+
+# 若沒有「討伐叛軍掛機收益」，優先點擊左側選單收合箭頭關閉；若未匹配則點擊右側空白處備援
+collapse_sidebar_if_none: true
+sidebar_close_arrows:
+  - type: "template"
+    template: "rebel_idle_reward/left_arrow_close.png"
+    roi: [0.25, 0.15, 0.92, 0.85]
+    threshold: 0.76
+  - type: "template"
+    template: "online_reward/left_arrow.png"
+    roi: [0.0, 0.15, 0.92, 0.85]
+    threshold: 0.76
+sidebar_collapse_point: [0.85, 0.50]
+
+after_item_click_min_sec: 0.8
+after_item_click_max_sec: 1.2
+
+# 4a. 第一個「領取」按鈕（已從你的第一張截圖裁切內建；同時支援無指引手指時的 OCR 精確備援）
+claim_first_button:
+  type: "auto"
+  template: "rebel_idle_reward/btn_claim_first.png"
+  ocr_text: ["領取", "领取"]
+  exact: true
+  roi: [0.0, 0.25, 1.0, 0.98]
+  threshold: 0.72
+
+claim_first_timeout_sec: 4.5
+first_claim_retries: 1
+check_first_claim_saturation: true
+first_claim_min_saturation: 50.0
+after_first_claim_min_sec: 0.65
+after_first_claim_max_sec: 1.0
+
+# 4b. 第二個「領取」按鈕（已從你的第二張截圖裁切純綠底「領取」內建 + OCR 備援）
+claim_second_button:
+  type: "auto"
+  template: "rebel_idle_reward/btn_claim_second.png"
+  ocr_text: ["領取", "领取"]
+  exact: true
+  roi: [0.10, 0.40, 0.90, 0.98]
+  threshold: 0.78
+  check_color: true
+
+claim_second_timeout_sec: 3.5
+check_second_claim_saturation: true
+second_claim_min_saturation: 60.0
+after_second_claim_min_sec: 0.75
+after_second_claim_max_sec: 1.1
+
+# 若點擊第二個「領取」後彈出獎勵提示遮罩，會先點擊關閉再點右上角 X
+dismiss_reward_target:
+  type: "ocr"
+  ocr_text: ["點擊空白處", "點擊任意處", "點擊螢幕", "獲得獎勵", "点击空白处", "点击任意处"]
+  roi: [0.10, 0.15, 0.90, 0.98]
+
+dismiss_point: [0.50, 0.88]
+
+# 5. 右上角打 X 關閉鈕（複用已內建範本，涵蓋彈窗可能高度）
+close_max_clicks: 2
+close_wait_timeout_sec: 2.0
+close_buttons:
+  - type: "template"
+    template: "pet_skill/btn_close_x.png"
+    roi: [0.60, 0.0, 1.0, 0.50]
+    threshold: 0.78
+    check_color: true
+  - type: "template"
+    template: "daily_quests/btn_close_x.png"
+    roi: [0.60, 0.0, 1.0, 0.50]
+    threshold: 0.78
+    check_color: true
+
+# 6. 左上角左箭頭回到主城鎮畫面（複用已內建青色左箭頭）
+return_to_town: true
+back_max_clicks: 2
+back_wait_timeout_sec: 2.0
+back_buttons:
+  - type: "template"
+    template: "auto_decree/btn_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.78
+    check_color: true
+  - type: "template"
+    template: "auto_decree/btn_detail_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.78
+    check_color: true
