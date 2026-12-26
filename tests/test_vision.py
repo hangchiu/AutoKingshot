@@ -1,0 +1,97 @@
+"""Unit tests for VisionEngine (608x1080 matching, scaling, color, and cooldown detection)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from core.models import ROI, VisionConfig
+from core.vision import VisionEngine
+
+
+def _make_distinct_icon(size: tuple[int, int] = (48, 48), color: tuple[int, int, int] = (30, 180, 240)) -> np.ndarray:
+    """Create a synthetic high-contrast textured icon so template matching is unambiguous."""
+    h, w = size
+    icon = np.full((h, w, 3), color, dtype=np.uint8)
+    cv2.rectangle(icon, (4, 4), (w - 5, h - 5), (255, 255, 255), 2)
+    cv2.line(icon, (6, 6), (w - 7, h - 7), (20, 40, 200), 3)
+    cv2.circle(icon, (w // 2, h // 2), min(w, h) // 4, (50, 230, 80), -1)
+    return icon
+
+
+def _save_png(path: Path, img: np.ndarray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ok, buf = cv2.imencode(".png", img)
+    assert ok
+    path.write_bytes(buf.tobytes())
+
+
+def test_template_match_at_reference_and_scaled_resolution(tmp_path: Path) -> None:
+    icon = _make_distinct_icon((48, 48))
+    _save_png(tmp_path / "test_icon.png", icon)
+
+    frame_608 = np.full((1080, 608, 3), 25, dtype=np.uint8)
+    frame_608[120:168, 520:568] = icon
+
+    vision = VisionEngine(
+        assets_dir=tmp_path,
+        config=VisionConfig(enable_ocr=False),
+        reference_size=(608, 1080),
+    )
+
+    # Exact 608x1080 match
+    m = vision.find_template(frame_608, "test_icon.png", roi=ROI(0.8, 0.05, 1.0, 0.25))
+    assert m is not None
+    assert m.x == 520 and m.y == 120
+    assert m.confidence > 0.98
+
+    # Resized window (e.g. 540x960) should still match via automatic ratio scaling
+    frame_scaled = cv2.resize(frame_608, (540, 960), interpolation=cv2.INTER_AREA)
+    m_scaled = vision.find_template(
+        frame_scaled, "test_icon.png", roi=ROI(0.8, 0.05, 1.0, 0.25), threshold=0.75
+    )
+    assert m_scaled is not None
+    assert abs(m_scaled.center[0] / 540 - m.center[0] / 608) < 0.02
+
+
+def test_color_check_rejects_grayed_out_icon(tmp_path: Path) -> None:
+    icon = _make_distinct_icon((48, 48), color=(30, 180, 240))
+    _save_png(tmp_path / "active_btn.png", icon)
+
+    # Grayscale version of the exact same icon (simulating cooldown disabled button)
+    gray_1ch = cv2.cvtColor(icon, cv2.COLOR_BGR2GRAY)
+    gray_bgr = cv2.cvtColor(gray_1ch, cv2.COLOR_GRAY2BGR)
+
+    frame = np.full((1080, 608, 3), 20, dtype=np.uint8)
+    frame[500:548, 250:298] = gray_bgr
+
+    vision = VisionEngine(assets_dir=tmp_path, config=VisionConfig(enable_ocr=False))
+
+    # Without color check, grayscale match succeeds
+    assert vision.find_template(frame, "active_btn.png", check_color=False) is not None
+    # With color check, grayed-out button is rejected
+    assert vision.find_template(frame, "active_btn.png", check_color=True) is None
+
+
+def test_cooldown_detection_by_saturation_and_ocr_timer(tmp_path: Path) -> None:
+    frame = np.full((1080, 608, 3), 30, dtype=np.uint8)
+    # Bright colored active decree card
+    frame[300:380, 60:220] = (40, 190, 240)
+    # Grayed-out cooldown decree card
+    frame[420:500, 60:220] = (115, 115, 115)
+
+    vision = VisionEngine(assets_dir=tmp_path, config=VisionConfig(enable_ocr=False))
+
+    cd_active, _ = vision.detect_cooldown_in_box(frame, (60, 300, 220, 380))
+    assert cd_active is False
+
+    cd_gray, reason = vision.detect_cooldown_in_box(frame, (60, 420, 220, 500))
+    assert cd_gray is True
+    assert "飽和度" in reason
+
+    # OCR timer patterns
+    assert VisionEngine.is_cooldown_text("05:23:10") is True
+    assert VisionEngine.is_cooldown_text("冷卻中 12時30分") is True
+    assert VisionEngine.is_cooldown_text("立即生產") is False

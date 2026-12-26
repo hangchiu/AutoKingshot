@@ -1,0 +1,48 @@
+# 範例：免寫 Python 程式碼的 YAML 宣告式活動任務
+# 當遊戲更新新的例行活動或限時簽到活動時，只要：
+#   1. 用 template_helper.py 截圖放到 assets/<活動名稱>/
+#   2. 複製此檔案改名放到 tasks/configs/<活動名稱>.yaml
+#   3. 在 config.yaml 的 enabled_tasks 加入任務名稱即可執行！
+
+task_name: "example_daily_claim"
+kind: "workflow"
+description: "範例：宣告式 YAML 每日活動領取流程（免寫 Python 擴充示範）"
+entry: "open_event"
+max_steps: 25
+
+# 全局異常處理：流程中若突然彈出廣告或公告，會自動點關閉並繼續原步驟
+global_interrupts:
+  - name: "close_unexpected_popup"
+    detect:
+      type: "template"
+      template: "common/btn_popup_close.png"
+      roi: [0.70, 0.05, 0.98, 0.35]
+      threshold: 0.82
+
+nodes:
+  open_event:
+    detect:
+      type: "auto"
+      template: "example_daily_claim/btn_event_center.png"
+      ocr_text: ["活動"]
+      roi: [0.65, 0.0, 1.0, 0.30]
+    action: "click_match"
+    timeout_sec: 4.0
+    next: ["claim_rewards", "done_notify"]
+
+  claim_rewards:
+    detect:
+      type: "auto"
+      template: "example_daily_claim/btn_claim.png"
+      ocr_text: ["領取", "免費"]
+      roi: [0.05, 0.20, 0.95, 0.90]
+    action: "click_match"
+    # 重複點擊直到畫面上沒有任何「領取」按鈕，再自動往下一個節點走
+    loop_until_gone: true
+    timeout_sec: 3.0
+    next: ["done_notify"]
+
+  done_notify:
+    action: "notify"
+    message: "範例每日活動獎勵皆已領取完成"
+    next: []

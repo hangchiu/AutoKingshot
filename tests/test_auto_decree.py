@@ -1,0 +1,346 @@
+"""End-to-end simulation tests for AutoDecreeTask (自動點擊法令) on 608x1080 frames."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import pytest
+
+from core.controller import MockController
+from core.engine import TaskContext
+from core.exceptions import StopRequested
+from core.humanize import Humanizer
+from core.models import AppConfig, HumanizeConfig, VisionConfig
+from core.notifier import Notifier
+from core.vision import VisionEngine
+from tasks.plugins.auto_decree import AutoDecreeTask
+
+
+def _make_badge(
+    size: tuple[int, int], bg_bgr: tuple[int, int, int], seed: int
+) -> np.ndarray:
+    """Create a uniquely patterned colored badge for reliable OpenCV matching."""
+    rng = np.random.default_rng(seed)
+    h, w = size
+    img = np.full((h, w, 3), bg_bgr, dtype=np.uint8)
+    for _ in range(5):
+        p1 = (int(rng.integers(4, w - 4)), int(rng.integers(4, h - 4)))
+        p2 = (int(rng.integers(4, w - 4)), int(rng.integers(4, h - 4)))
+        color = (
+            int(rng.integers(20, 255)),
+            int(rng.integers(20, 255)),
+            int(rng.integers(20, 255)),
+        )
+        cv2.line(img, p1, p2, color, 2)
+    cv2.rectangle(img, (2, 2), (w - 3, h - 3), (250, 250, 250), 2)
+    return img
+
+
+def _to_gray_bgr(img: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+
+
+def _save_png(path: Path, img: np.ndarray) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ok, buf = cv2.imencode(".png", img)
+    assert ok
+    path.write_bytes(buf.tobytes())
+
+
+class SimulatedKingshotGame:
+    """Simulates a 608x1080 Kingshot UI for testing the full AutoDecreeTask flow."""
+
+    def __init__(
+        self,
+        assets_dir: Path,
+        initial_cooldowns: dict[str, bool],
+        detail_only_cooldowns: set[str] | None = None,
+    ) -> None:
+        self.screen = "city"  # "city" | "decree_list" | "decree_detail"
+        self.selected_decree: str | None = None
+        self.cooldowns = dict(initial_cooldowns)
+        self.detail_only_cooldowns = set(detail_only_cooldowns or set())
+        self.published_history: list[str] = []
+
+        # Create template assets
+        self.tpl_scales = _make_badge((48, 48), (40, 170, 230), seed=1)
+        self.tpl_title = _make_badge((44, 180), (50, 120, 200), seed=2)
+        self.tpl_publish = _make_badge((54, 160), (40, 200, 70), seed=3)
+        self.tpl_close = _make_badge((36, 36), (40, 60, 220), seed=4)
+        self.tpl_decrees = {
+            "urgent_production": _make_badge((76, 120), (30, 160, 240), seed=11),
+            "accelerate_construction": _make_badge((76, 120), (220, 140, 30), seed=12),
+            "efficient_work": _make_badge((76, 120), (60, 200, 120), seed=13),
+        }
+
+        _save_png(assets_dir / "auto_decree/scales_icon.png", self.tpl_scales)
+        _save_png(assets_dir / "auto_decree/decree_window_title.png", self.tpl_title)
+        _save_png(assets_dir / "auto_decree/btn_publish.png", self.tpl_publish)
+        _save_png(assets_dir / "auto_decree/btn_close.png", self.tpl_close)
+        _save_png(
+            assets_dir / "auto_decree/decree_urgent_production.png",
+            self.tpl_decrees["urgent_production"],
+        )
+        _save_png(
+            assets_dir / "auto_decree/decree_accelerate_construction.png",
+            self.tpl_decrees["accelerate_construction"],
+        )
+        _save_png(
+            assets_dir / "auto_decree/decree_efficient_work.png",
+            self.tpl_decrees["efficient_work"],
+        )
+
+        # Layout coordinates on 608x1080
+        self.scales_pos = (520, 180)  # (x, y)
+        self.title_pos = (214, 110)
+        self.decree_positions = {
+            "urgent_production": (70, 310),
+            "accelerate_construction": (244, 310),
+            "efficient_work": (418, 310),
+        }
+        self.publish_pos = (224, 760)
+        self.close_pos = (520, 160)
+
+    def render(self) -> np.ndarray:
+        frame = np.full((1080, 608, 3), 28, dtype=np.uint8)
+        if self.screen == "city":
+            x, y = self.scales_pos
+            h, w = self.tpl_scales.shape[:2]
+            frame[y : y + h, x : x + w] = self.tpl_scales
+            return frame
+
+        # Decree list or detail view shows the title + cards
+        tx, ty = self.title_pos
+        th, tw = self.tpl_title.shape[:2]
+        frame[ty : ty + th, tx : tx + tw] = self.tpl_title
+
+        for key, (dx, dy) in self.decree_positions.items():
+            badge = self.tpl_decrees[key]
+            bh, bw = badge.shape[:2]
+            if self.cooldowns.get(key, False) and key not in self.detail_only_cooldowns:
+                frame[dy : dy + bh, dx : dx + bw] = _to_gray_bgr(badge)
+            else:
+                frame[dy : dy + bh, dx : dx + bw] = badge
+
+        if self.screen == "decree_detail" and self.selected_decree is not None:
+            px, py = self.publish_pos
+            ph, pw = self.tpl_publish.shape[:2]
+            if self.cooldowns.get(self.selected_decree, False):
+                frame[py : py + ph, px : px + pw] = _to_gray_bgr(self.tpl_publish)
+            else:
+                frame[py : py + ph, px : px + pw] = self.tpl_publish
+
+            cx, cy = self.close_pos
+            ch, cw = self.tpl_close.shape[:2]
+            frame[cy : cy + ch, cx : cx + cw] = self.tpl_close
+
+        return frame
+
+    @staticmethod
+    def _hit(x: int, y: int, pos: tuple[int, int], shape: tuple[int, int]) -> bool:
+        bx, by = pos
+        bh, bw = shape
+        return bx <= x <= bx + bw and by <= y <= by + bh
+
+    def handle_click(self, x: int, y: int) -> None:
+        if self.screen == "city":
+            if self._hit(x, y, self.scales_pos, self.tpl_scales.shape[:2]):
+                self.screen = "decree_list"
+            return
+
+        if self.screen == "decree_detail":
+            if self._hit(x, y, self.publish_pos, self.tpl_publish.shape[:2]):
+                assert self.selected_decree is not None
+                if not self.cooldowns.get(self.selected_decree, False):
+                    self.cooldowns[self.selected_decree] = True
+                    self.published_history.append(self.selected_decree)
+                    self.screen = "decree_list"
+                    self.selected_decree = None
+                return
+            if self._hit(x, y, self.close_pos, self.tpl_close.shape[:2]):
+                self.screen = "decree_list"
+                self.selected_decree = None
+                return
+
+        if self.screen == "decree_list":
+            for key, pos in self.decree_positions.items():
+                if self._hit(x, y, pos, self.tpl_decrees[key].shape[:2]):
+                    self.selected_decree = key
+                    self.screen = "decree_detail"
+                    return
+
+
+def _build_ctx(
+    tmp_path: Path,
+    game: SimulatedKingshotGame,
+    should_stop=None,
+) -> tuple[TaskContext, MockController, Notifier]:
+    app_cfg = AppConfig()
+    controller = MockController(frame_provider=game.render, on_click=game.handle_click)
+    vision = VisionEngine(
+        assets_dir=tmp_path,
+        config=VisionConfig(enable_ocr=False),
+        reference_size=(608, 1080),
+    )
+    humanizer = Humanizer(
+        config=HumanizeConfig(
+            click_jitter_ratio=0.05,
+            click_hold_min_sec=0.0,
+            click_hold_max_sec=0.0,
+            action_delay_min_sec=0.0,
+            action_delay_max_sec=0.0,
+        ),
+        should_stop=should_stop,
+    )
+    notifier = Notifier(beep_on_notify=False)
+
+    task_cfg: dict[str, Any] = {
+        "scales_icon": {
+            "type": "template",
+            "template": "auto_decree/scales_icon.png",
+            "threshold": 0.80,
+        },
+        "decree_window_marker": {
+            "type": "template",
+            "template": "auto_decree/decree_window_title.png",
+            "threshold": 0.80,
+        },
+        "decrees": [
+            {
+                "id": "urgent_production",
+                "name": "立即生產",
+                "detect": {
+                    "type": "template",
+                    "template": "auto_decree/decree_urgent_production.png",
+                    "threshold": 0.80,
+                },
+            },
+            {
+                "id": "accelerate_construction",
+                "name": "加速建造",
+                "detect": {
+                    "type": "template",
+                    "template": "auto_decree/decree_accelerate_construction.png",
+                    "threshold": 0.80,
+                },
+            },
+            {
+                "id": "efficient_work",
+                "name": "效率工作",
+                "detect": {
+                    "type": "template",
+                    "template": "auto_decree/decree_efficient_work.png",
+                    "threshold": 0.80,
+                },
+            },
+        ],
+        "cooldown_box_expand": [0.0, 0.0, 0.0, 0.0],
+        "cooldown_detection": {
+            "use_ocr_timer": False,
+            "use_card_saturation": True,
+            "card_saturation_threshold": 40.0,
+            "check_publish_button_saturation": True,
+            "publish_min_saturation": 45.0,
+        },
+        "publish_button": {
+            "type": "template",
+            "template": "auto_decree/btn_publish.png",
+            "threshold": 0.80,
+        },
+        "detail_close_button": {
+            "type": "template",
+            "template": "auto_decree/btn_close.png",
+            "threshold": 0.80,
+        },
+        "window_open_timeout_sec": 1.0,
+        "publish_wait_timeout_sec": 1.0,
+    }
+    ctx = TaskContext(
+        app_config=app_cfg,
+        controller=controller,
+        vision=vision,
+        humanizer=humanizer,
+        notifier=notifier,
+        task_config=task_cfg,
+    )
+    return ctx, controller, notifier
+
+
+def test_auto_decree_publishes_available_and_skips_cooldown(tmp_path: Path) -> None:
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": False,
+            "accelerate_construction": True,  # on cooldown
+            "efficient_work": False,
+        },
+    )
+    ctx, _, notifier = _build_ctx(tmp_path, game)
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == ["urgent_production", "efficient_work"]
+    assert report.details["published"] == ["立即生產", "效率工作"]
+    assert len(report.details["cooldown"]) == 1
+    assert report.details["cooldown"][0]["name"] == "加速建造"
+    assert any("無閒置法令" in msg for msg in notifier.history)
+
+
+def test_auto_decree_all_on_cooldown_notifies_no_idle_decree(tmp_path: Path) -> None:
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": True,
+            "efficient_work": True,
+        },
+    )
+    ctx, _, notifier = _build_ctx(tmp_path, game)
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == []
+    assert len(report.details["cooldown"]) == 3
+    assert any("無閒置法令" in msg for msg in notifier.history)
+
+
+def test_auto_decree_detail_publish_button_gray_safeguard(tmp_path: Path) -> None:
+    """Even if a decree card looks colorful, a grayed-out '發佈' button must not be clicked."""
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": False,
+            "efficient_work": True,
+        },
+        detail_only_cooldowns={"urgent_production"},
+    )
+    ctx, _, notifier = _build_ctx(tmp_path, game)
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == ["accelerate_construction"]
+    assert report.details["published"] == ["加速建造"]
+    assert {c["name"] for c in report.details["cooldown"]} == {"立即生產", "效率工作"}
+    assert any("無閒置法令" in msg for msg in notifier.history)
+
+
+def test_auto_decree_respects_emergency_stop(tmp_path: Path) -> None:
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": False,
+            "accelerate_construction": False,
+            "efficient_work": False,
+        },
+    )
+    ctx, _, _ = _build_ctx(tmp_path, game, should_stop=lambda: True)
+
+    with pytest.raises(StopRequested):
+        AutoDecreeTask().run(ctx)

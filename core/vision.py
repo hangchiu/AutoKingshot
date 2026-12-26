@@ -1,0 +1,374 @@
+"""Computer vision engine: template matching, OCR, and cooldown/state detection."""
+
+from __future__ import annotations
+
+import logging
+import re
+from pathlib import Path
+from typing import Any, Callable
+
+import cv2
+import numpy as np
+
+from core.models import MatchResult, ROI, VisionConfig
+
+logger = logging.getLogger(__name__)
+
+# Patterns that commonly indicate an active cooldown timer in Traditional/Simplified Chinese UI
+DEFAULT_COOLDOWN_PATTERNS: list[re.Pattern[str]] = [
+    re.compile(r"\d{1,2}\s*:\s*\d{2}"),  # e.g. 05:23:10 or 12:34
+    re.compile(r"\d+\s*[時小时]\s*\d*"),  # e.g. 12時30分
+    re.compile(r"\d+\s*[分]\s*\d*\s*[秒]?"),  # e.g. 30分12秒
+    re.compile(r"\d+\s*[hHmMsS]\s*\d*[mMsS]?"),  # e.g. 12h 30m
+    re.compile(r"冷卻|冷却"),
+]
+
+
+def _normalize_text(text: str) -> str:
+    """Strip whitespace and normalize common punctuation for reliable matching."""
+    return re.sub(r"\s+", "", text).strip().lower()
+
+
+class VisionEngine:
+    """Provides OpenCV template matching, RapidOCR recognition, and state checks."""
+
+    def __init__(
+        self,
+        assets_dir: str | Path,
+        config: VisionConfig,
+        reference_size: tuple[int, int] = (608, 1080),
+        ocr_backend: Callable[[np.ndarray], list[tuple[list[list[float]], str, float]]]
+        | None = None,
+    ) -> None:
+        self.assets_dir = Path(assets_dir)
+        self.config = config
+        self.reference_width, self.reference_height = reference_size
+        self._template_cache: dict[Path, np.ndarray] = {}
+        self._ocr_engine: Any = None
+        self._ocr_initialized = False
+        self._custom_ocr_backend = ocr_backend
+
+    # ------------------------------------------------------------------
+    # Template loading & scaling
+    # ------------------------------------------------------------------
+    def resolve_asset_path(self, template_rel_path: str | Path) -> Path:
+        path = Path(template_rel_path)
+        if path.is_absolute():
+            return path
+        return self.assets_dir / path
+
+    def has_template(self, template_rel_path: str | Path) -> bool:
+        return self.resolve_asset_path(template_rel_path).is_file()
+
+    def load_template(self, template_rel_path: str | Path) -> np.ndarray | None:
+        path = self.resolve_asset_path(template_rel_path)
+        if path in self._template_cache:
+            return self._template_cache[path]
+        if not path.is_file():
+            return None
+
+        # Use numpy.fromfile + cv2.imdecode to handle non-ASCII Windows paths cleanly
+        raw_bytes = np.fromfile(str(path), dtype=np.uint8)
+        image = cv2.imdecode(raw_bytes, cv2.IMREAD_COLOR)
+        if image is None:
+            logger.warning("無法讀取範本圖片: %s", path)
+            return None
+        self._template_cache[path] = image
+        return image
+
+    def _scale_template_for_frame(
+        self, template: np.ndarray, frame_shape: tuple[int, int]
+    ) -> np.ndarray:
+        frame_h, frame_w = frame_shape
+        scale_x = frame_w / float(self.reference_width)
+        scale_y = frame_h / float(self.reference_height)
+        if abs(scale_x - 1.0) < 0.02 and abs(scale_y - 1.0) < 0.02:
+            return template
+
+        new_w = max(1, int(round(template.shape[1] * scale_x)))
+        new_h = max(1, int(round(template.shape[0] * scale_y)))
+        interp = cv2.INTER_AREA if scale_x < 1.0 else cv2.INTER_CUBIC
+        return cv2.resize(template, (new_w, new_h), interpolation=interp)
+
+    # ------------------------------------------------------------------
+    # Template Matching
+    # ------------------------------------------------------------------
+    def find_template(
+        self,
+        frame: np.ndarray,
+        template_path: str | Path,
+        roi: ROI | list[float] | None = None,
+        threshold: float | None = None,
+        check_color: bool = False,
+        max_color_diff: float | None = None,
+    ) -> MatchResult | None:
+        """Find the best match of a template image inside `frame` (optionally within `roi`)."""
+        template = self.load_template(template_path)
+        if template is None:
+            return None
+
+        frame_h, frame_w = frame.shape[:2]
+        scaled_tpl = self._scale_template_for_frame(template, (frame_h, frame_w))
+        tpl_h, tpl_w = scaled_tpl.shape[:2]
+
+        roi_obj = roi if isinstance(roi, ROI) else ROI.from_list(roi)
+        rx1, ry1, rx2, ry2 = roi_obj.to_pixels(frame_w, frame_h)
+        crop = frame[ry1:ry2, rx1:rx2]
+
+        if crop.shape[0] < tpl_h or crop.shape[1] < tpl_w:
+            return None
+
+        crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        tpl_gray = cv2.cvtColor(scaled_tpl, cv2.COLOR_BGR2GRAY)
+        result = cv2.matchTemplate(crop_gray, tpl_gray, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(result)
+
+        min_score = (
+            self.config.default_template_threshold if threshold is None else threshold
+        )
+        if max_val < min_score:
+            return None
+
+        mx = rx1 + int(max_loc[0])
+        my = ry1 + int(max_loc[1])
+
+        if check_color:
+            matched_patch = frame[my : my + tpl_h, mx : mx + tpl_w]
+            color_diff = self.mean_color_difference(matched_patch, scaled_tpl)
+            limit = (
+                self.config.color_check_max_diff
+                if max_color_diff is None
+                else max_color_diff
+            )
+            if color_diff > limit:
+                logger.debug(
+                    "範本 %s 灰階分數 %.3f 通過，但色差 %.1f > %.1f（可能為灰階/冷卻狀態）",
+                    template_path,
+                    max_val,
+                    color_diff,
+                    limit,
+                )
+                return None
+
+        return MatchResult(
+            x=mx,
+            y=my,
+            width=tpl_w,
+            height=tpl_h,
+            confidence=float(max_val),
+            label=str(template_path),
+            method="template",
+        )
+
+    @staticmethod
+    def mean_color_difference(img_a: np.ndarray, img_b: np.ndarray) -> float:
+        """Compute mean per-channel RGB/BGR difference between two equal-size patches."""
+        if img_a.shape != img_b.shape:
+            img_b = cv2.resize(img_b, (img_a.shape[1], img_a.shape[0]))
+        diff = np.abs(img_a.astype(np.float32) - img_b.astype(np.float32))
+        return float(np.mean(diff))
+
+    # ------------------------------------------------------------------
+    # OCR Recognition
+    # ------------------------------------------------------------------
+    def _ensure_ocr(self) -> Any:
+        if self._custom_ocr_backend is not None:
+            return self._custom_ocr_backend
+        if self._ocr_initialized:
+            return self._ocr_engine
+        self._ocr_initialized = True
+        if not self.config.enable_ocr:
+            return None
+
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+
+            self._ocr_engine = RapidOCR()
+            logger.info("RapidOCR 引擎初始化完成。")
+        except ImportError:
+            logger.warning(
+                "未安裝 rapidocr-onnxruntime，OCR 辨識已停用（僅使用範本比對）。"
+            )
+            self._ocr_engine = None
+        except Exception as exc:
+            logger.warning("RapidOCR 初始化失敗: %s", exc)
+            self._ocr_engine = None
+        return self._ocr_engine
+
+    def scan_texts(
+        self,
+        frame: np.ndarray,
+        roi: ROI | list[float] | None = None,
+        upscale: float | None = None,
+    ) -> list[MatchResult]:
+        """Run OCR over `frame` (or `roi`) and return all recognized text boxes."""
+        engine = self._ensure_ocr()
+        if engine is None:
+            return []
+
+        frame_h, frame_w = frame.shape[:2]
+        roi_obj = roi if isinstance(roi, ROI) else ROI.from_list(roi)
+        rx1, ry1, rx2, ry2 = roi_obj.to_pixels(frame_w, frame_h)
+        crop = frame[ry1:ry2, rx1:rx2]
+
+        scale = self.config.ocr_upscale_factor if upscale is None else upscale
+        if scale > 1.0:
+            crop_for_ocr = cv2.resize(
+                crop,
+                (int(crop.shape[1] * scale), int(crop.shape[0] * scale)),
+                interpolation=cv2.INTER_CUBIC,
+            )
+        else:
+            crop_for_ocr = crop
+            scale = 1.0
+
+        if self._custom_ocr_backend is not None:
+            raw_items = self._custom_ocr_backend(crop_for_ocr)
+        else:
+            raw_items, _ = engine(crop_for_ocr)
+
+        if not raw_items:
+            return []
+
+        matches: list[MatchResult] = []
+        for item in raw_items:
+            box, text, score = item[0], str(item[1]), float(item[2])
+            xs = [pt[0] / scale for pt in box]
+            ys = [pt[1] / scale for pt in box]
+            bx1 = rx1 + int(round(min(xs)))
+            by1 = ry1 + int(round(min(ys)))
+            bx2 = rx1 + int(round(max(xs)))
+            by2 = ry1 + int(round(max(ys)))
+            matches.append(
+                MatchResult(
+                    x=bx1,
+                    y=by1,
+                    width=max(1, bx2 - bx1),
+                    height=max(1, by2 - by1),
+                    confidence=score,
+                    label=text.strip(),
+                    method="ocr",
+                )
+            )
+        return matches
+
+    def find_text(
+        self,
+        frame: np.ndarray,
+        target_texts: str | list[str],
+        roi: ROI | list[float] | None = None,
+        exact: bool = False,
+        min_confidence: float = 0.5,
+    ) -> MatchResult | None:
+        """Find the best OCR match containing (or equal to) any target keyword."""
+        targets = [target_texts] if isinstance(target_texts, str) else list(target_texts)
+        norm_targets = [_normalize_text(t) for t in targets if t]
+        if not norm_targets:
+            return None
+
+        best: MatchResult | None = None
+        for m in self.scan_texts(frame, roi=roi):
+            if m.confidence < min_confidence:
+                continue
+            norm_label = _normalize_text(m.label)
+            matched = any(
+                (norm_label == t if exact else t in norm_label) for t in norm_targets
+            )
+            if matched and (best is None or m.confidence > best.confidence):
+                best = m
+        return best
+
+    # ------------------------------------------------------------------
+    # Color, Saturation & Cooldown State Detection
+    # ------------------------------------------------------------------
+    @staticmethod
+    def compute_region_saturation(
+        frame: np.ndarray,
+        box: tuple[int, int, int, int],
+    ) -> float:
+        """Return mean HSV saturation (0..255) for a pixel region (x1, y1, x2, y2)."""
+        h, w = frame.shape[:2]
+        x1 = max(0, min(w - 1, int(box[0])))
+        y1 = max(0, min(h - 1, int(box[1])))
+        x2 = max(x1 + 1, min(w, int(box[2])))
+        y2 = max(y1 + 1, min(h, int(box[3])))
+        patch = frame[y1:y2, x1:x2]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        return float(np.mean(hsv[:, :, 1]))
+
+    @staticmethod
+    def is_cooldown_text(text: str) -> bool:
+        """Return True if OCR text looks like a countdown timer or cooldown label."""
+        if not text:
+            return False
+        return any(pattern.search(text) for pattern in DEFAULT_COOLDOWN_PATTERNS)
+
+    def detect_cooldown_in_box(
+        self,
+        frame: np.ndarray,
+        box: tuple[int, int, int, int],
+        saturation_threshold: float = 42.0,
+        use_saturation: bool = True,
+        use_ocr_timer: bool = True,
+    ) -> tuple[bool, str]:
+        """Determine whether a UI card/button region is currently on cooldown.
+
+        Returns:
+            (is_cooldown, reason)
+        """
+        frame_h, frame_w = frame.shape[:2]
+        x1 = max(0, min(frame_w - 1, int(box[0])))
+        y1 = max(0, min(frame_h - 1, int(box[1])))
+        x2 = max(x1 + 1, min(frame_w, int(box[2])))
+        y2 = max(y1 + 1, min(frame_h, int(box[3])))
+
+        if use_ocr_timer:
+            roi = ROI(
+                x1=x1 / frame_w,
+                y1=y1 / frame_h,
+                x2=x2 / frame_w,
+                y2=y2 / frame_h,
+            )
+            texts = self.scan_texts(frame, roi=roi)
+            for item in texts:
+                if self.is_cooldown_text(item.label):
+                    return True, f"OCR 偵測到冷卻計時/字樣: '{item.label}'"
+
+        if use_saturation:
+            sat = self.compute_region_saturation(frame, (x1, y1, x2, y2))
+            if sat < saturation_threshold:
+                return (
+                    True,
+                    f"區域飽和度偏低 ({sat:.1f} < {saturation_threshold:.1f}，研判為灰階冷卻中)",
+                )
+
+        return False, "未偵測到冷卻特徵（研判為可使用）"
+
+    # ------------------------------------------------------------------
+    # Debugging utilities
+    # ------------------------------------------------------------------
+    def save_debug_frame(
+        self,
+        frame: np.ndarray,
+        name: str,
+        matches: list[MatchResult] | None = None,
+    ) -> Path:
+        out_dir = Path(self.config.debug_save_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        canvas = frame.copy()
+        for m in matches or []:
+            cv2.rectangle(canvas, (m.x, m.y), (m.x + m.width, m.y + m.height), (0, 255, 0), 2)
+            cv2.putText(
+                canvas,
+                f"{m.method}:{m.confidence:.2f}",
+                (m.x, max(12, m.y - 4)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                (0, 255, 0),
+                1,
+            )
+        out_path = out_dir / f"{name}.png"
+        ok, encoded = cv2.imencode(".png", canvas)
+        if ok:
+            out_path.write_bytes(encoded.tobytes())
+        return out_path

@@ -1,0 +1,107 @@
+# 自動點擊法令 (auto_decree) 任務設定檔
+# 基準解析度：608x1080（所有 roi 皆為相對比例 [x1, y1, x2, y2]，縮放視窗也能相容）
+# 若未來新增法令項目，直接在下方 decrees 清單增加即可，免改 Python 程式碼。
+
+task_name: "auto_decree"
+kind: "plugin"
+description: "點擊天秤 -> 檢查立即生產/加速建造/效率工作是否冷卻 -> 發佈 -> 提示無閒置法令"
+
+# 1. 主城畫面上的「天秤圖示」
+scales_icon:
+  type: "auto"  # 有圖片就先用範本比對，沒有或沒對到則退回 OCR
+  template: "auto_decree/scales_icon.png"
+  ocr_text: ["法令"]
+  # 可用 `python tools/template_helper.py` 框出實際位置後填入 roi 加速辨識
+  roi: [0.0, 0.0, 1.0, 1.0]
+  threshold: 0.80
+
+# 2. 用來確認「已成功進入天秤選擇視窗」的標記
+decree_window_marker:
+  type: "auto"
+  template: "auto_decree/decree_window_title.png"
+  ocr_text: ["法令", "領主法令", "執政官法令"]
+  roi: [0.10, 0.0, 0.90, 0.30]
+  threshold: 0.80
+
+window_open_timeout_sec: 5.0
+scales_click_retries: 2
+
+# 3. 要依序檢查與發佈的目標法令（依清單順序執行）
+decrees:
+  - id: "urgent_production"
+    name: "立即生產"
+    detect:
+      type: "auto"
+      template: "auto_decree/decree_urgent_production.png"
+      ocr_text: ["立即生產", "立即生产"]
+      roi: [0.02, 0.15, 0.98, 0.88]
+      threshold: 0.80
+    # 若想精準鎖定此法令的冷卻倒數/圖示區，可填 cooldown_roi: [x1, y1, x2, y2]
+
+  - id: "accelerate_construction"
+    name: "加速建造"
+    detect:
+      type: "auto"
+      template: "auto_decree/decree_accelerate_construction.png"
+      ocr_text: ["加速建造"]
+      roi: [0.02, 0.15, 0.98, 0.88]
+      threshold: 0.80
+
+  - id: "efficient_work"
+    name: "效率工作"
+    detect:
+      type: "auto"
+      template: "auto_decree/decree_efficient_work.png"
+      ocr_text: ["效率工作"]
+      roi: [0.02, 0.15, 0.98, 0.88]
+      threshold: 0.80
+
+# 4. 冷卻判斷策略（雙重保險：卡片偵測 + 發佈鈕狀態檢查）
+# 當沒有指定個別 cooldown_roi 時，會以法令文字/圖示框往 [左, 上, 右, 下] 延伸比例作為冷卻偵測區
+cooldown_box_expand: [0.04, 0.08, 0.04, 0.05]
+
+cooldown_detection:
+  # 偵測卡片附近是否出現倒數時間（如 05:23:10 / 12時30分 / 冷卻中）
+  use_ocr_timer: true
+  # 偵測卡片圖示區是否呈灰階（飽和度低於門檻即視為冷卻中）
+  # 可用 `python tools/template_helper.py --inspect` 實際查看卡片飽和度微調數值
+  use_card_saturation: true
+  card_saturation_threshold: 42.0
+  # 可選：若冷卻時有固定時鐘小圖示，可截圖存成此檔名啟用比對
+  cooldown_template: "auto_decree/icon_cooldown.png"
+  cooldown_template_threshold: 0.80
+  # 進入詳情後，額外檢查「發佈」按鈕是否呈灰階不可點
+  check_publish_button_saturation: true
+  publish_min_saturation: 45.0
+
+# 5. 「發佈」按鈕設定
+publish_button:
+  type: "auto"
+  template: "auto_decree/btn_publish.png"
+  ocr_text: ["發佈", "发布"]
+  roi: [0.10, 0.50, 0.90, 0.96]
+  threshold: 0.80
+
+publish_wait_timeout_sec: 3.0
+
+# 可選：發佈後若跳出二次確認視窗，可取消註解啟用
+# confirm_button:
+#   type: "auto"
+#   template: "auto_decree/btn_confirm.png"
+#   ocr_text: ["確認", "确定"]
+#   roi: [0.15, 0.45, 0.85, 0.85]
+
+# 可選：詳情彈窗關閉鈕（若該法令點開後發現冷卻中，用來關回列表）
+detail_close_button:
+  type: "template"
+  template: "auto_decree/btn_close.png"
+  roi: [0.70, 0.05, 0.98, 0.35]
+  threshold: 0.80
+
+# 執行完成後是否自動關閉天秤選擇視窗
+close_after_done: false
+close_button:
+  type: "template"
+  template: "auto_decree/btn_close.png"
+  roi: [0.0, 0.0, 1.0, 0.25]
+  threshold: 0.80

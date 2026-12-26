@@ -1,0 +1,14 @@
+# Core image processing & config
+opencv-python>=4.9.0
+numpy>=1.26.0
+PyYAML>=6.0.1
+Pillow>=10.2.0
+
+# Fast screen capture for Windows 11 / Google Play Games
+mss>=9.0.1
+
+# Lightweight offline OCR (great Traditional Chinese support on CPU)
+rapidocr-onnxruntime>=1.3.24
+
+# Development / Testing
+pytest>=8.0.0

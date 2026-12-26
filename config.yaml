@@ -1,0 +1,49 @@
+# AutoKingshot 主設定檔 (Windows 11 + 電腦版 Google Play Games)
+
+window:
+  # 依序搜尋包含以下關鍵字的視窗標題
+  title_keywords:
+    - "Kingshot"
+    - "Google Play Games"
+  # 基準截圖解析度（你的 Win11 GPGPC 視窗大小）
+  # 若之後視窗大小略微變動，系統會自動按比例縮放範本與 ROI
+  reference_resolution: [608, 1080]
+  # 執行任務前自動將遊戲視窗帶到前景
+  bring_to_front: true
+
+humanize:
+  # 點擊目標框內的隨機偏移比例 (0.0 = 正中心, 0.25 = 框內 ±12.5% 範圍)
+  click_jitter_ratio: 0.25
+  # 滑鼠按住時間區間（秒）
+  click_hold_min_sec: 0.04
+  click_hold_max_sec: 0.09
+  # 動作之間隨機等待時間（秒）
+  action_delay_min_sec: 0.45
+  action_delay_max_sec: 0.85
+
+vision:
+  # 預設 OpenCV 範本比對相似度門檻 (0.0 ~ 1.0)
+  default_template_threshold: 0.82
+  # 啟用 RapidOCR 文字辨識（繁體中文支援佳，無需聯網）
+  enable_ocr: true
+  # 針對 608x1080 小字體放大倍率，提高中文 OCR 準確率
+  ocr_upscale_factor: 2.0
+  # 啟用 check_color 時允許的最大平均色差
+  color_check_max_diff: 35.0
+  # --debug-save 輸出除錯截圖的資料夾
+  debug_save_dir: "debug_captures"
+
+# 緊急停止熱鍵（隨時按下即可立即中斷前景操作）
+emergency_stop_key: "F12"
+
+# 發出重要提示（如「無閒置法令」）時播放 Windows 提示音
+beep_on_notify: true
+
+# 預設執行 `python main.py run` 時依序執行的任務清單
+# 未來新增活動後，只要把任務名稱加入這裡即可啟用
+enabled_tasks:
+  - "auto_decree"
+  # - "example_daily_claim"
+
+assets_dir: "assets"
+task_configs_dir: "tasks/configs"
