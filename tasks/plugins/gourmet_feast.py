@@ -5,7 +5,8 @@ Flow:
 2. Click the '日常' tab (日常).
 3. Check whether '美食大餐' is present (and not on countdown); if so, click it.
 4. If not present (or still counting down), click the sidebar close left arrow (左側箭頭關閉)
-   to collapse the sidebar.
+   to collapse the sidebar; if present and clicked, click anywhere neutral to exit the
+   reward screen (點擊任意位置退出領取畫面).
 """
 
 from __future__ import annotations
@@ -23,9 +24,9 @@ logger = logging.getLogger(__name__)
 
 @register_task("gourmet_feast")
 class GourmetFeastTask(BaseTask):
-    """自動執行美食大餐：左側箭頭 -> 日常 -> 判斷美食大餐（有則點擊，無則點左側箭頭關閉）。"""
+    """自動執行美食大餐：左側箭頭 -> 日常 -> 判斷美食大餐（有則點擊並退出領取畫面，無則點左側箭頭關閉）。"""
 
-    description = "展開左側選單 -> 日常 -> 判斷並點擊「美食大餐」（若無則點擊左側箭頭關閉選單）"
+    description = "展開左側選單 -> 日常 -> 判斷並點擊「美食大餐」並退出領取畫面（若無則點擊左側箭頭關閉選單）"
 
     def run(self, ctx: TaskContext) -> TaskReport:
         cfg = ctx.task_config or {}
@@ -76,7 +77,7 @@ class GourmetFeastTask(BaseTask):
             feast_spec, timeout_sec=find_timeout, poll_sec=0.3
         )
 
-        # 4. If not found, click the close left arrow (<) to collapse the sidebar
+        # 4a. If not found, click the close left arrow (<) to collapse the sidebar
         if feast_match is None:
             closed, close_method = self._close_sidebar(ctx, cfg)
             notice = (
@@ -91,6 +92,7 @@ class GourmetFeastTask(BaseTask):
                 summary=notice,
                 details={
                     "clicked": False,
+                    "popup_dismissed": False,
                     "reason": "not_found",
                     "sidebar_closed": closed,
                     "close_method": close_method,
@@ -112,6 +114,7 @@ class GourmetFeastTask(BaseTask):
                     summary=notice,
                     details={
                         "clicked": False,
+                        "popup_dismissed": False,
                         "reason": reason,
                         "sidebar_closed": closed,
                         "close_method": close_method,
@@ -120,7 +123,7 @@ class GourmetFeastTask(BaseTask):
                 )
 
         logger.info(
-            "[gourmet_feast] 找到「美食大餐」 (method=%s, conf=%.2f, pos=%s)，點擊執行...",
+            "[gourmet_feast] 找到「美食大餐」 (method=%s, conf=%.2f, pos=%s)，點擊領取...",
             feast_match.method,
             feast_match.confidence,
             feast_match.center,
@@ -130,21 +133,28 @@ class GourmetFeastTask(BaseTask):
 
         self._click_with_optional_offset(ctx, frame, feast_match, cfg.get("item_click_offset"))
         ctx.humanizer.random_delay(
-            float(cfg.get("after_item_click_min_sec", 0.6)),
-            float(cfg.get("after_item_click_max_sec", 1.0)),
+            float(cfg.get("before_dismiss_min_sec", cfg.get("after_item_click_min_sec", 0.85))),
+            float(cfg.get("before_dismiss_max_sec", cfg.get("after_item_click_max_sec", 1.2))),
         )
+
+        # 4b. Click anywhere neutral to exit the reward screen (點擊任意位置退出領取畫面)
+        self._dismiss_reward_popup(ctx, cfg)
 
         closed_after = False
         if bool(cfg.get("close_sidebar_after_click", False)):
             closed_after, _ = self._close_sidebar(ctx, cfg)
 
-        notice = "已點擊「美食大餐」"
+        notice = "已領取「美食大餐」並退出領取畫面"
         ctx.notifier.notify("美食大餐", notice)
         return TaskReport(
             task_name=self.name,
             success=True,
             summary=notice,
-            details={"clicked": True, "sidebar_closed": closed_after},
+            details={
+                "clicked": True,
+                "popup_dismissed": True,
+                "sidebar_closed": closed_after,
+            },
             notifications=[notice],
         )
 
@@ -254,6 +264,27 @@ class GourmetFeastTask(BaseTask):
         px, py = ctx.humanizer.jitter_point(tx, ty, radius=4)
         hold = ctx.humanizer.random_hold_duration()
         ctx.controller.click(px, py, hold_sec=hold)
+
+    def _dismiss_reward_popup(self, ctx: TaskContext, cfg: dict[str, Any]) -> None:
+        """Click neutral hint text or blank screen area to dismiss the reward screen."""
+        dismiss_spec = cfg.get("dismiss_reward_target")
+        if dismiss_spec:
+            timeout = float(cfg.get("dismiss_target_timeout_sec", 1.2))
+            match, frame = ctx.wait_for_target(
+                dismiss_spec, timeout_sec=timeout, poll_sec=0.25
+            )
+            if match is not None:
+                logger.info("[gourmet_feast] 偵測到領取畫面退出提示，點擊退出領取畫面...")
+                if ctx.debug_save:
+                    ctx.vision.save_debug_frame(frame, "gourmet_feast_dismiss", [match])
+                ctx.click_match(match)
+                ctx.humanizer.random_delay(0.45, 0.75)
+                return
+
+        pt = cfg.get("dismiss_point", [0.50, 0.88])
+        logger.info("[gourmet_feast] 點擊空白處 (%s) 退出領取畫面...", pt)
+        ctx.click_normalized(float(pt[0]), float(pt[1]), jitter_px=12)
+        ctx.humanizer.random_delay(0.45, 0.75)
 
     def _close_sidebar(self, ctx: TaskContext, cfg: dict[str, Any]) -> tuple[bool, str]:
         """Collapse the left sidebar by clicking its close left arrow (<), with optional fallback."""

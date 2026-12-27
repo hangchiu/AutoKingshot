@@ -29,10 +29,12 @@ class SimulatedGourmetFeastGame:
         show_close_arrow: bool = True,
         start_screen: str = "city",
     ) -> None:
-        self.screen = start_screen  # city -> sidebar -> daily_list -> feast_clicked | city
+        self.screen = start_screen  # city -> sidebar -> daily_list -> reward_popup -> done | city
         self.has_gourmet_feast = has_gourmet_feast
         self.show_close_arrow = show_close_arrow
         self.feast_clicked = False
+        self.popup_dismissed = False
+        self.dismiss_click_pos: tuple[int, int] | None = None
         self.sidebar_closed_via_arrow = False
         self.sidebar_closed_via_fallback = False
 
@@ -94,7 +96,7 @@ class SimulatedGourmetFeastGame:
                 x, y, self.feast_pos, self.tpl_feast.shape[:2]
             ):
                 self.feast_clicked = True
-                self.screen = "feast_clicked"
+                self.screen = "reward_popup"
             elif self.show_close_arrow and self._hit(
                 x, y, self.close_arrow_pos, self.tpl_close_arrow.shape[:2]
             ):
@@ -103,6 +105,10 @@ class SimulatedGourmetFeastGame:
             elif x > 450:
                 self.sidebar_closed_via_fallback = True
                 self.screen = "city"
+        elif self.screen == "reward_popup":
+            self.popup_dismissed = True
+            self.dismiss_click_pos = (x, y)
+            self.screen = "done"
 
 
 def _make_ctx(
@@ -118,10 +124,11 @@ def _make_ctx(
             "sidebar_open_timeout_sec": 0.4,
             "item_find_timeout_sec": 0.3,
             "close_arrow_timeout_sec": 0.3,
+            "dismiss_target_timeout_sec": 0.1,
             "after_daily_click_min_sec": 0.0,
             "after_daily_click_max_sec": 0.0,
-            "after_item_click_min_sec": 0.0,
-            "after_item_click_max_sec": 0.0,
+            "before_dismiss_min_sec": 0.0,
+            "before_dismiss_max_sec": 0.0,
             "check_countdown_before_click": ocr_backend is not None,
         }
     )
@@ -153,7 +160,7 @@ def _make_ctx(
     return ctx, notifier
 
 
-def test_gourmet_feast_clicks_when_present_and_completed() -> None:
+def test_gourmet_feast_clicks_and_dismisses_reward_screen() -> None:
     game = SimulatedGourmetFeastGame(has_gourmet_feast=True)
     # OCR returning '已完成' must NOT be treated as a countdown timer
     ctx, notifier = _make_ctx(
@@ -168,10 +175,32 @@ def test_gourmet_feast_clicks_when_present_and_completed() -> None:
 
     assert report.success is True
     assert report.details["clicked"] is True
+    assert report.details["popup_dismissed"] is True
     assert game.feast_clicked is True
+    assert game.popup_dismissed is True
     assert game.sidebar_closed_via_arrow is False
-    assert game.screen == "feast_clicked"
-    assert any("美食大餐" in msg for msg in notifier.history)
+    assert game.screen == "done"
+    assert any("退出領取畫面" in msg for msg in notifier.history)
+
+
+def test_gourmet_feast_dismisses_reward_screen_via_ocr_hint() -> None:
+    game = SimulatedGourmetFeastGame(has_gourmet_feast=True)
+
+    def _ocr(_img: np.ndarray):
+        if game.screen == "reward_popup":
+            # Coordinates inside upscaled (2x) ROI [0.10, 0.65, 0.90, 0.98]
+            return [[[[200, 100], [420, 100], [420, 140], [200, 140]], "點擊空白處退出", 0.96]]
+        return [[[[20, 30], [80, 30], [80, 48], [20, 48]], "已完成", 0.97]]
+
+    ctx, _ = _make_ctx(game, ocr_backend=_ocr)
+
+    report = GourmetFeastTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["clicked"] is True
+    assert report.details["popup_dismissed"] is True
+    assert game.popup_dismissed is True
+    assert game.screen == "done"
 
 
 def test_gourmet_feast_not_found_closes_sidebar_via_left_arrow() -> None:
@@ -182,10 +211,12 @@ def test_gourmet_feast_not_found_closes_sidebar_via_left_arrow() -> None:
 
     assert report.success is True
     assert report.details["clicked"] is False
+    assert report.details["popup_dismissed"] is False
     assert report.details["reason"] == "not_found"
     assert report.details["sidebar_closed"] is True
     assert report.details["close_method"] == "left_arrow_close"
     assert game.feast_clicked is False
+    assert game.popup_dismissed is False
     assert game.sidebar_closed_via_arrow is True
     assert game.screen == "city"
     assert any("關閉左側選單" in msg for msg in notifier.history)
@@ -202,9 +233,11 @@ def test_gourmet_feast_skips_when_countdown_detected_and_closes_sidebar() -> Non
 
     assert report.success is True
     assert report.details["clicked"] is False
+    assert report.details["popup_dismissed"] is False
     assert report.details["sidebar_closed"] is True
     assert report.details["close_method"] == "left_arrow_close"
     assert game.feast_clicked is False
+    assert game.popup_dismissed is False
     assert game.sidebar_closed_via_arrow is True
     assert game.screen == "city"
     assert any("倒數" in msg for msg in notifier.history)
@@ -218,7 +251,10 @@ def test_gourmet_feast_when_sidebar_already_open() -> None:
 
     assert report.success is True
     assert report.details["clicked"] is True
+    assert report.details["popup_dismissed"] is True
     assert game.feast_clicked is True
+    assert game.popup_dismissed is True
+    assert game.screen == "done"
 
 
 def test_gourmet_feast_fallback_collapse_when_close_arrow_missing() -> None:
@@ -229,6 +265,7 @@ def test_gourmet_feast_fallback_collapse_when_close_arrow_missing() -> None:
 
     assert report.success is True
     assert report.details["clicked"] is False
+    assert report.details["popup_dismissed"] is False
     assert report.details["sidebar_closed"] is True
     assert report.details["close_method"] == "fallback_point"
     assert game.sidebar_closed_via_fallback is True
