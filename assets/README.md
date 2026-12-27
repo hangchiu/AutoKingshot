@@ -109,3 +109,11 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `pet_skill/btn_close_x.png` | 掛機收益視窗右上角 `X` 關閉鈕（複用） | **已內建** |
 | `auto_decree/btn_back.png` | 左上角左箭頭返回主城鎮畫面（複用） | **已內建** |
 | `rebel_idle_reward/btn_rebel_idle.png` | 日常清單中的「討伐叛軍掛機收益」項目 | 選填（預設 OCR 辨識） |
+
+## `rebel_raid`（叛軍突襲）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `rebel_raid/rebel_icon.png` | 畫面左上角「叛軍突襲」圖示（已裁切去除外框與下方會變動的紅色倒數計時） | **已內建** |
+| `rebel_raid/btn_quick_challenge.png` | 「快速挑戰」青綠色按鈕（純底裁切＋OCR 備援） | **已內建** |
+| `rebel_raid/btn_claim_reward.png` | 「收下獎勵」亮青色按鈕（純底裁切＋OCR 備援） | **已內建** |

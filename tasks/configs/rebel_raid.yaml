@@ -1,0 +1,57 @@
+# 叛軍突襲 (rebel_raid) 任務設定檔
+# 基準解析度：608x1080
+# 流程：
+#   1. 搜尋畫面左上角的叛軍圖示：有則點擊；沒有則直接結束本次任務
+#   2. 點擊「快速挑戰」
+#   3. 點擊「收下獎勵」，任務完成
+
+task_name: "rebel_raid"
+kind: "plugin"
+description: "尋找左上角叛軍圖示（無則結束）-> 點擊快速挑戰 -> 點擊收下獎勵"
+
+# 1. 畫面左上角叛軍圖示（已裁切去除外框與下方會變動的紅色倒數計時，任何剩餘時間皆可穩定比對）
+rebel_icon:
+  type: "template"
+  template: "rebel_raid/rebel_icon.png"
+  roi: [0.0, 0.0, 0.50, 0.45]
+  threshold: 0.78
+  check_color: true
+  max_color_diff: 40.0
+
+rebel_icon_timeout_sec: 2.0
+icon_click_retries: 1
+after_icon_click_min_sec: 0.75
+after_icon_click_max_sec: 1.15
+
+# 2. 「快速挑戰」按鈕（已裁切純青綠底文字範本 + 繁簡中文 OCR 備援）
+quick_challenge_button:
+  type: "auto"
+  template: "rebel_raid/btn_quick_challenge.png"
+  ocr_text:
+    - "快速挑戰"
+    - "快速挑战"
+  roi: [0.05, 0.25, 0.95, 0.95]
+  threshold: 0.78
+  check_color: true
+
+quick_challenge_timeout_sec: 4.5
+quick_challenge_retries: 1
+check_quick_challenge_saturation: true
+quick_challenge_min_saturation: 35.0
+after_quick_challenge_min_sec: 0.85
+after_quick_challenge_max_sec: 1.3
+
+# 3. 「收下獎勵」按鈕（已裁切純亮青底文字範本 + 繁簡中文 OCR 備援）
+claim_reward_button:
+  type: "auto"
+  template: "rebel_raid/btn_claim_reward.png"
+  ocr_text:
+    - "收下獎勵"
+    - "收下奖励"
+  roi: [0.05, 0.35, 0.95, 0.98]
+  threshold: 0.78
+  check_color: true
+
+claim_reward_timeout_sec: 8.0
+after_claim_reward_min_sec: 0.6
+after_claim_reward_max_sec: 1.0

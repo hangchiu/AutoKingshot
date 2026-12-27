@@ -78,6 +78,7 @@ enabled_tasks:
   - "gourmet_feast"
   - "fountain_of_life"
   - "rebel_idle_reward"
+  - "rebel_raid"
   # - "example_daily_claim"
 
 assets_dir: "assets"
