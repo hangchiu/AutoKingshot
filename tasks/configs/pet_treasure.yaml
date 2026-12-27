@@ -4,20 +4,35 @@
 #   1. 點擊左側箭頭（若側邊欄已展開則跳過）
 #   2. 點擊「日常」分頁
 #   3. 判斷是否有「寵物尋寶」且非倒數中（有則點擊進入，否則收合選單結束）
-#   4. 若有亮起的「全部領取」則點擊
-#   5. 點擊任意空白位置退出領取畫面
-#   6. 透過 OCR 判斷「今日剩餘尋寶次數」是否 > 0，若是則點擊「快速尋寶」
-#   7. 完成或已無可執行項目時，點擊左上方左箭頭回到主城鎮畫面
+#   4. 判斷「聯盟寶藏」圖示右上角是否有紅點：
+#      - 有紅點：點擊「聯盟寶藏」 -> 點擊「全部領取」 -> 點擊空白處退出獎勵畫面 -> 關閉/返回寵物尋寶頁
+#      - 無紅點：略過聯盟寶藏，直接檢查剩餘尋寶次數
+#   5. 透過範本錨定＋OCR 判斷「今日剩餘尋寶次數」是否 > 0（例如 5 次），若是則點擊「快速尋寶」
+#   6. 完成或已無可執行項目時，點擊左上方左箭頭回到主城鎮畫面
 
 task_name: "pet_treasure"
 kind: "plugin"
-description: "左側箭頭 -> 日常 -> 寵物尋寶 -> 全部領取 -> 退出 -> 剩餘次數>0快速尋寶 -> 回主城"
+description: "左側箭頭 -> 日常 -> 寵物尋寶 -> 聯盟寶藏紅點領取 -> 剩餘次數>0快速尋寶 -> 回主城"
 
-# 若啟動時已在寵物尋寶頁面內，直接跳過步驟 1~3（僅比對內頁獨有文字，避免誤判左側日常清單）
+# 若啟動時已在寵物尋寶頁面內，直接跳過步驟 1~3（僅比對內頁獨有元件，避免誤判左側日常清單）
 page_marker:
-  type: "ocr"
-  ocr_text: ["今日剩餘尋寶次數", "剩餘尋寶次數", "快速尋寶", "今日剩余寻宝次数", "快速寻宝"]
-  roi: [0.05, 0.50, 0.95, 0.98]
+  type: "any"
+  targets:
+    - type: "template"
+      template: "pet_treasure/btn_quick_hunt.png"
+      roi: [0.02, 0.45, 0.98, 0.99]
+      threshold: 0.78
+      check_color: true
+      scales: [0.94, 0.97, 1.0, 1.03, 1.06]
+    - type: "template"
+      template: "pet_treasure/alliance_treasure_icon.png"
+      roi: [0.0, 0.05, 1.0, 0.95]
+      threshold: 0.78
+      check_color: true
+      scales: [0.94, 0.97, 1.0, 1.03, 1.06]
+    - type: "ocr"
+      ocr_text: ["今日剩餘尋寶次數", "剩餘尋寶次數", "快速尋寶", "今日剩余寻宝次数", "快速寻宝"]
+      roi: [0.0, 0.05, 1.0, 0.99]
 
 # 1. 左側邊緣展開箭頭（直接複用已內建範本）
 left_arrow:
@@ -55,19 +70,43 @@ sidebar_collapse_point: [0.85, 0.50]
 after_enter_min_sec: 0.8
 after_enter_max_sec: 1.2
 
-# 4. 「全部領取」按鈕
+# 4. 「聯盟寶藏」圖示與紅點判斷（已內建去背景與去紅點寶箱範本 + OCR 備援）
+alliance_treasure_icon:
+  type: "auto"
+  template: "pet_treasure/alliance_treasure_icon.png"
+  ocr_text: ["聯盟寶藏", "联盟宝藏"]
+  roi: [0.0, 0.05, 1.0, 0.95]
+  threshold: 0.78
+  check_color: true
+  scales: [0.94, 0.97, 1.0, 1.03, 1.06]
+
+alliance_treasure_timeout_sec: 2.0
+# 相對範本框 [x1, y1, x2, y2] 比例，涵蓋圓框右上角紅點（608x1080 實測約 126 個鮮紅像素）
+alliance_treasure_badge_ratios_template: [0.55, -0.35, 1.30, 0.35]
+# 若改由 OCR 定位下方「聯盟寶藏」文字，則往上涵蓋圓框右上角紅點
+alliance_treasure_badge_ratios_ocr: [0.50, -3.4, 1.20, -1.2]
+
+alliance_treasure_red_dot:
+  min_pixels: 20
+  min_saturation: 120
+  min_value: 120
+
+after_alliance_click_min_sec: 0.75
+after_alliance_click_max_sec: 1.15
+
+# 進入聯盟寶藏後的「全部領取」按鈕
 claim_all_button:
   type: "auto"
   template: "pet_treasure/btn_claim_all.png"
   ocr_text: ["全部領取", "全部领取", "一鍵領取", "一键领取"]
-  roi: [0.05, 0.60, 0.95, 0.98]
+  roi: [0.05, 0.20, 0.95, 0.98]
   threshold: 0.78
 
-claim_all_timeout_sec: 2.0
+claim_all_timeout_sec: 2.5
 check_claim_all_saturation: true
 claim_all_min_saturation: 42.0
 
-# 5. 點擊任意位置退出領取畫面
+# 領取後點擊任意位置退出獎勵畫面
 before_dismiss_min_sec: 0.85
 before_dismiss_max_sec: 1.2
 
@@ -78,21 +117,46 @@ dismiss_reward_target:
 
 dismiss_point: [0.50, 0.88]
 
-# 6. 判斷「今日剩餘尋寶次數」是否 > 0，並點擊「快速尋寶」
-remaining_count_roi: [0.02, 0.15, 0.98, 0.96]
+# 關閉聯盟寶藏視窗返回寵物尋寶主頁（優先偵測右上 X，若為子頁面則自動改點左上返回箭頭）
+alliance_treasure_close_max_clicks: 2
+alliance_treasure_close_buttons:
+  - type: "template"
+    template: "daily_quests/btn_close_x.png"
+    roi: [0.65, 0.0, 1.0, 0.35]
+    threshold: 0.78
+    check_color: true
+  - type: "template"
+    template: "pet_skill/btn_close_x.png"
+    roi: [0.65, 0.0, 1.0, 0.35]
+    threshold: 0.78
+    check_color: true
+
+# 5. 判斷「今日剩餘尋寶次數」是否 > 0，並點擊「快速尋寶」
+remaining_count_roi: [0.0, 0.05, 1.0, 0.99]
+remaining_count_retries: 2
+remaining_count_poll_sec: 0.3
+# 以去背文字範本精準定位「今日剩餘尋寶次數：」再局部加邊框 OCR 讀取後方數字（抗縮放與混用繁簡）
+remaining_count_label_template:
+  template: "pet_treasure/label_remaining_count.png"
+  threshold: 0.75
+  scales: [0.94, 0.97, 1.0, 1.03, 1.06]
 remaining_count_labels:
   - "今日剩餘尋寶次數"
   - "剩餘尋寶次數"
   - "今日剩餘次數"
   - "今日剩余寻宝次数"
   - "剩余寻宝次数"
+  - "尋寶次數"
+  - "寻宝次数"
 
 quick_hunt_button:
   type: "auto"
   template: "pet_treasure/btn_quick_hunt.png"
   ocr_text: ["快速尋寶", "快速寻宝"]
-  roi: [0.05, 0.60, 0.95, 0.98]
+  roi: [0.02, 0.45, 0.98, 0.99]
   threshold: 0.78
+  check_color: true
+  scales: [0.94, 0.97, 1.0, 1.03, 1.06]
 
 quick_hunt_timeout_sec: 2.5
 quick_hunt_max_clicks: 1
@@ -106,7 +170,7 @@ quick_hunt_min_saturation: 42.0
 #   ocr_text: ["確認", "確定", "出發", "開始尋寶"]
 #   roi: [0.15, 0.45, 0.85, 0.88]
 
-# 7. 返回主城鎮畫面（直接複用已內建的左上方青色左箭頭 auto_decree/btn_back.png）
+# 6. 返回主城鎮畫面（直接複用已內建的左上方青色左箭頭 auto_decree/btn_back.png）
 return_to_town: true
 back_max_clicks: 2
 back_wait_timeout_sec: 1.5

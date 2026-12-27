@@ -38,16 +38,18 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 
 ## `pet_treasure`（寵物尋寶）範本清單
 
-> 左側箭頭、日常分頁、左上返回箭頭皆直接複用已內建圖檔，其餘按鈕預設由 OCR 辨識，不需額外截圖即可執行；若想加速或避免 OCR 誤差可選擇性擷取以下圖片：
+> 左側箭頭、日常分頁、左上返回箭頭與關閉鈕皆複用既有範本；聯盟寶藏、剩餘次數標籤與快速尋寶鈕已內建：
 
 | 檔名 | 說明 | 狀態 / 必要性 |
 | :--- | :--- | :--- |
 | `online_reward/left_arrow.png` | 主城左側展開箭頭（複用） | **已內建** |
 | `online_reward/tab_daily.png` | 側邊欄「日常」分頁（複用） | **已內建** |
 | `auto_decree/btn_back.png` | 左上方左箭頭返回主城（複用） | **已內建** |
+| `pet_treasure/alliance_treasure_icon.png` | 寵物尋寶內的「聯盟寶藏」去背寶箱圖示（已去右上紅點與地圖背景，亦支援 OCR 備援） | **已內建** |
+| `pet_treasure/label_remaining_count.png` | 「今日剩餘尋寶次數：」去背文字範本（精準錨定後以 OCR 辨識後方剩餘次數） | **已內建** |
+| `pet_treasure/btn_quick_hunt.png` | 寵物尋寶內的「快速尋寶」青色按鈕（純底裁切＋OCR 備援） | **已內建** |
 | `pet_treasure/btn_pet_treasure.png` | 日常清單中的「寵物尋寶」項目 | 選填（預設 OCR 辨識） |
-| `pet_treasure/btn_claim_all.png` | 寵物尋寶內的「全部領取」按鈕 | 選填（預設 OCR 辨識） |
-| `pet_treasure/btn_quick_hunt.png` | 寵物尋寶內的「快速尋寶」按鈕 | 選填（預設 OCR 辨識） |
+| `pet_treasure/btn_claim_all.png` | 聯盟寶藏內的「全部領取」按鈕 | 選填（預設 OCR 辨識） |
 
 ## `daily_quests`（領取每日任務）範本清單
 

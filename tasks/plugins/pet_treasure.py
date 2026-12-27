@@ -4,10 +4,13 @@ Flow:
 1. Click the left-edge sidebar arrow (左側箭頭) unless the sidebar is already open.
 2. Click the '日常' tab (日常).
 3. Check whether '寵物尋寶' is present and NOT counting down; if ready, click to enter.
-4. If '全部領取' is available (and not grayed out), click '全部領取'.
-5. Click anywhere neutral to dismiss the reward popup (點擊任意位置退出).
-6. Check whether '今日剩餘尋寶次數' > 0; if so, click '快速尋寶'.
-7. When done / nothing left to do, click the top-left back arrow (左上方左箭頭) to return to town.
+4. Check whether the '聯盟寶藏' icon has a red notification dot (紅點):
+   - If YES: click '聯盟寶藏' -> click '全部領取' -> dismiss reward popup -> return to Pet Treasure page.
+   - If NO: skip Alliance Treasure and proceed directly to remaining attempts check.
+5. Check whether '今日剩餘尋寶次數' > 0 (using template-anchored precision OCR + full-ROI OCR fallback):
+   - If > 0 (e.g., 5): click '快速尋寶'.
+   - If 0 or unreadable: skip '快速尋寶' to avoid accidental clicks.
+6. When done / nothing left to do, click the top-left back arrow (左上方左箭頭) to return to town.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import logging
 import re
 from typing import Any
 
+import cv2
 import numpy as np
 
 from core.engine import BaseTask, TaskContext, register_task
@@ -29,16 +33,41 @@ _DEFAULT_COUNT_LABELS: list[str] = [
     "今日剩餘次數",
     "今日剩余寻宝次数",
     "剩余寻宝次数",
+    "尋寶次數",
+    "寻宝次数",
     "剩餘尋寶",
 ]
 _FIRST_INT_RE = re.compile(r"(\d+)")
+# Handles single-character OCR confusions in Traditional/Simplified Chinese
+_FUZZY_COUNT_RE = re.compile(
+    r"(?:今日)?[剩利][余涂除]?[寻导][宝实][次欢]?[数教]?\s*[:：]?\s*(\d+)"
+)
+_T2S_TABLE = str.maketrans(
+    {
+        "餘": "余",
+        "尋": "寻",
+        "寶": "宝",
+        "數": "数",
+        "領": "领",
+        "聯": "联",
+        "點": "点",
+        "擊": "击",
+    }
+)
+
+
+def _normalize_cn(text: str) -> str:
+    """Normalize whitespace, case, and common Traditional/Simplified variants."""
+    return re.sub(r"\s+", "", text).lower().translate(_T2S_TABLE)
 
 
 @register_task("pet_treasure")
 class PetTreasureTask(BaseTask):
-    """自動執行寵物尋寶：左側箭頭 -> 日常 -> 寵物尋寶 -> 全部領取 -> 退出 -> 判斷次數>0快速尋寶 -> 回主城。"""
+    """自動執行寵物尋寶：左側箭頭 -> 日常 -> 寵物尋寶 -> 聯盟寶藏紅點領取 -> 判斷剩餘次數>0快速尋寶 -> 回主城。"""
 
-    description = "展開左側選單 -> 日常 -> 寵物尋寶 -> 全部領取 -> 判斷剩餘次數快速尋寶 -> 返回主城"
+    description = (
+        "展開左側選單 -> 日常 -> 寵物尋寶 -> 判斷聯盟寶藏紅點並全部領取 -> 判斷剩餘次數快速尋寶 -> 返回主城"
+    )
 
     def run(self, ctx: TaskContext) -> TaskReport:
         cfg = ctx.task_config or {}
@@ -131,10 +160,11 @@ class PetTreasureTask(BaseTask):
                 float(cfg.get("after_enter_max_sec", 1.2)),
             )
 
-        # 4 & 5. Click '全部領取' (if active) -> click anywhere neutral to dismiss reward screen
-        claimed_all = self._try_claim_all(ctx, cfg)
+        # 4. Check '聯盟寶藏' icon red dot -> if present, open Alliance Treasure -> click '全部領取'
+        alliance_info = self._try_alliance_treasure_claim(ctx, cfg)
+        claimed_all = bool(alliance_info["claimed_all"])
 
-        # 6. Check '今日剩餘尋寶次數' > 0 -> click '快速尋寶'
+        # 5. Check '今日剩餘尋寶次數' > 0 -> click '快速尋寶'
         remaining_count, count_raw = self._read_remaining_attempts(ctx, cfg)
         quick_hunt_clicks = 0
         if remaining_count is not None:
@@ -152,7 +182,7 @@ class PetTreasureTask(BaseTask):
                 "[pet_treasure] 未能透過 OCR 辨識「今日剩餘尋寶次數」，略過「快速尋寶」以避免誤點。"
             )
 
-        # 7. Return to main town screen via top-left back arrow
+        # 6. Return to main town screen via top-left back arrow
         returned_to_town = False
         if cfg.get("return_to_town", True):
             returned_to_town = self._return_to_town(ctx, cfg)
@@ -160,14 +190,14 @@ class PetTreasureTask(BaseTask):
         # Build concise summary notification
         actions: list[str] = []
         if claimed_all:
-            actions.append("已點擊全部領取")
+            actions.append("已領取聯盟寶藏(全部領取)")
         if quick_hunt_clicks > 0:
             actions.append(f"已執行快速尋寶({quick_hunt_clicks}次)")
 
         if actions:
             notice = f"寵物尋寶完成：{'、'.join(actions)}"
         elif remaining_count == 0:
-            notice = "寵物尋寶無可領取獎勵且今日剩餘尋寶次數為 0，已返回主城"
+            notice = "寵物尋寶無可領取聯盟寶藏且今日剩餘尋寶次數為 0，已返回主城"
         else:
             notice = "寵物尋寶目前無可執行項目，已返回主城"
 
@@ -177,6 +207,9 @@ class PetTreasureTask(BaseTask):
             success=True,
             summary=notice,
             details={
+                "alliance_treasure_found": alliance_info["found_icon"],
+                "alliance_treasure_red_dot": alliance_info["has_red_dot"],
+                "alliance_treasure_red_pixels": alliance_info["red_pixels"],
                 "claimed_all": claimed_all,
                 "remaining_attempts": remaining_count,
                 "quick_hunt_clicks": quick_hunt_clicks,
@@ -278,6 +311,202 @@ class PetTreasureTask(BaseTask):
             use_ocr_timer=True,
         )
 
+    def _compute_alliance_treasure_badge_box(
+        self,
+        frame: np.ndarray,
+        match: MatchResult,
+        cfg: dict[str, Any],
+    ) -> tuple[int, int, int, int]:
+        """Compute the top-right red-dot region for the '聯盟寶藏' icon."""
+        frame_h, frame_w = frame.shape[:2]
+        if match.method == "ocr":
+            # OCR matches the '聯盟寶藏' text directly below the circular chest icon.
+            # Top-right red dot sits above the right half of the text box.
+            expand = cfg.get(
+                "alliance_treasure_badge_ratios_ocr",
+                [0.50, -3.4, 1.20, -1.2],
+            )
+            x1 = match.x + int(round(float(expand[0]) * match.width))
+            y1 = match.y + int(round(float(expand[1]) * match.height))
+            x2 = match.x + int(round(float(expand[2]) * match.width))
+            y2 = match.y + int(round(float(expand[3]) * match.height))
+        else:
+            # Template matches the blue/silver chest inside the circle; red dot sits at top-right rim.
+            expand = cfg.get(
+                "alliance_treasure_badge_ratios_template",
+                [0.55, -0.35, 1.30, 0.35],
+            )
+            x1 = match.x + int(round(float(expand[0]) * match.width))
+            y1 = match.y + int(round(float(expand[1]) * match.height))
+            x2 = match.x + int(round(float(expand[2]) * match.width))
+            y2 = match.y + int(round(float(expand[3]) * match.height))
+
+        x1 = max(0, min(frame_w - 1, x1))
+        y1 = max(0, min(frame_h - 1, y1))
+        x2 = max(x1 + 1, min(frame_w, x2))
+        y2 = max(y1 + 1, min(frame_h, y2))
+        return (x1, y1, x2, y2)
+
+    def _try_alliance_treasure_claim(
+        self, ctx: TaskContext, cfg: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Step 4: Check '聯盟寶藏' red dot; if present, click it and click '全部領取'."""
+        icon_spec = cfg.get(
+            "alliance_treasure_icon",
+            {
+                "type": "auto",
+                "template": "pet_treasure/alliance_treasure_icon.png",
+                "ocr_text": ["聯盟寶藏", "联盟宝藏"],
+                "roi": [0.0, 0.05, 1.0, 0.95],
+                "threshold": 0.78,
+                "check_color": True,
+                "scales": [0.94, 0.97, 1.0, 1.03, 1.06],
+            },
+        )
+        timeout = float(cfg.get("alliance_treasure_timeout_sec", 2.0))
+        icon_match, frame = ctx.wait_for_target(icon_spec, timeout_sec=timeout, poll_sec=0.3)
+
+        if icon_match is None:
+            logger.info("[pet_treasure] 未偵測到「聯盟寶藏」圖示，直接檢查剩餘尋寶次數。")
+            return {
+                "found_icon": False,
+                "has_red_dot": False,
+                "red_pixels": 0,
+                "entered_alliance_treasure": False,
+                "claimed_all": False,
+            }
+
+        badge_cfg = cfg.get("alliance_treasure_red_dot", {})
+        min_px = int(badge_cfg.get("min_pixels", 20))
+        min_sat = int(badge_cfg.get("min_saturation", 120))
+        min_val = int(badge_cfg.get("min_value", 120))
+        badge_box = self._compute_alliance_treasure_badge_box(frame, icon_match, cfg)
+        has_red, red_count = ctx.vision.has_red_badge(
+            frame,
+            badge_box,
+            min_pixels=min_px,
+            min_saturation=min_sat,
+            min_value=min_val,
+        )
+
+        if not has_red:
+            logger.info(
+                "[pet_treasure] 「聯盟寶藏」無紅點 (紅點像素=%d < %d)，略過領取，直接檢查剩餘尋寶次數。",
+                red_count,
+                min_px,
+            )
+            return {
+                "found_icon": True,
+                "has_red_dot": False,
+                "red_pixels": red_count,
+                "entered_alliance_treasure": False,
+                "claimed_all": False,
+            }
+
+        logger.info(
+            "[pet_treasure] 偵測到「聯盟寶藏」紅點 (method=%s, conf=%.2f, pos=%s, 紅點像素=%d >= %d)，點擊進入聯盟寶藏...",
+            icon_match.method,
+            icon_match.confidence,
+            icon_match.center,
+            red_count,
+            min_px,
+        )
+        if ctx.debug_save:
+            ctx.vision.save_debug_frame(frame, "pet_treasure_alliance_treasure", [icon_match])
+
+        ctx.click_match(icon_match)
+        ctx.humanizer.random_delay(
+            float(cfg.get("after_alliance_click_min_sec", 0.75)),
+            float(cfg.get("after_alliance_click_max_sec", 1.15)),
+        )
+
+        claimed_all = self._try_claim_all(ctx, cfg)
+        self._return_from_alliance_treasure(ctx, cfg)
+
+        return {
+            "found_icon": True,
+            "has_red_dot": True,
+            "red_pixels": red_count,
+            "entered_alliance_treasure": True,
+            "claimed_all": claimed_all,
+        }
+
+    def _return_from_alliance_treasure(self, ctx: TaskContext, cfg: dict[str, Any]) -> None:
+        """Close the Alliance Treasure overlay/sub-page to return to the Pet Treasure screen."""
+        close_x_specs = cfg.get(
+            "alliance_treasure_close_buttons",
+            [
+                {
+                    "type": "template",
+                    "template": "daily_quests/btn_close_x.png",
+                    "roi": [0.65, 0.0, 1.0, 0.35],
+                    "threshold": 0.78,
+                    "check_color": True,
+                },
+                {
+                    "type": "template",
+                    "template": "pet_skill/btn_close_x.png",
+                    "roi": [0.65, 0.0, 1.0, 0.35],
+                    "threshold": 0.78,
+                    "check_color": True,
+                },
+            ],
+        )
+        max_close_clicks = int(cfg.get("alliance_treasure_close_max_clicks", 2))
+        for step in range(1, max_close_clicks + 1):
+            frame = ctx.grab()
+            closed_this_round = False
+            for spec in close_x_specs:
+                match = ctx.find_target(frame, spec)
+                if match is not None:
+                    logger.info(
+                        "[pet_treasure] 點擊右上方 X 關閉聯盟寶藏視窗 (第 %d 次, conf=%.2f, pos=%s)",
+                        step,
+                        match.confidence,
+                        match.center,
+                    )
+                    if ctx.debug_save:
+                        ctx.vision.save_debug_frame(
+                            frame, f"pet_treasure_alliance_close_{step}", [match]
+                        )
+                    ctx.click_match(match)
+                    ctx.humanizer.random_delay(0.45, 0.75)
+                    closed_this_round = True
+                    break
+            if not closed_this_round:
+                break
+
+        # If Alliance Treasure opened as a full sub-page (with a back arrow instead of X)
+        # and we are NOT yet back on the Pet Treasure page, click back once.
+        frame = ctx.grab()
+        if self._is_in_pet_treasure_page(ctx, frame, cfg):
+            return
+
+        back_spec = cfg.get(
+            "alliance_treasure_back_button",
+            cfg.get(
+                "back_button",
+                {
+                    "type": "template",
+                    "template": "auto_decree/btn_back.png",
+                    "roi": [0.0, 0.0, 0.50, 0.25],
+                    "threshold": 0.78,
+                    "check_color": True,
+                },
+            ),
+        )
+        back_match = ctx.find_target(frame, back_spec)
+        if back_match is not None:
+            logger.info(
+                "[pet_treasure] 點擊左上方返回箭頭離開聯盟寶藏頁面 (conf=%.2f, pos=%s)",
+                back_match.confidence,
+                back_match.center,
+            )
+            if ctx.debug_save:
+                ctx.vision.save_debug_frame(frame, "pet_treasure_alliance_back", [back_match])
+            ctx.click_match(back_match)
+            ctx.humanizer.random_delay(0.45, 0.75)
+
     def _try_claim_all(self, ctx: TaskContext, cfg: dict[str, Any]) -> bool:
         claim_spec = cfg.get(
             "claim_all_button",
@@ -285,14 +514,14 @@ class PetTreasureTask(BaseTask):
                 "type": "auto",
                 "template": "pet_treasure/btn_claim_all.png",
                 "ocr_text": ["全部領取", "全部领取", "一鍵領取", "一键领取"],
-                "roi": [0.05, 0.60, 0.95, 0.98],
+                "roi": [0.05, 0.20, 0.95, 0.98],
                 "threshold": 0.78,
             },
         )
-        timeout = float(cfg.get("claim_all_timeout_sec", 2.0))
+        timeout = float(cfg.get("claim_all_timeout_sec", 2.5))
         match, frame = ctx.wait_for_target(claim_spec, timeout_sec=timeout, poll_sec=0.3)
         if match is None:
-            logger.info("[pet_treasure] 未偵測到「全部領取」按鈕，直接檢查剩餘尋寶次數。")
+            logger.info("[pet_treasure] 聯盟寶藏內未偵測到「全部領取」按鈕。")
             return False
 
         # Guard against clicking a grayed-out/disabled '全部領取' button
@@ -321,7 +550,7 @@ class PetTreasureTask(BaseTask):
             float(cfg.get("before_dismiss_max_sec", 1.2)),
         )
 
-        # Step 5: Click anywhere neutral to exit the reward popup
+        # Click anywhere neutral to exit the reward popup
         self._dismiss_reward_popup(ctx, cfg)
         return True
 
@@ -342,27 +571,20 @@ class PetTreasureTask(BaseTask):
         ctx.click_normalized(float(pt[0]), float(pt[1]), jitter_px=12)
         ctx.humanizer.random_delay(0.45, 0.75)
 
-    def _read_remaining_attempts(
-        self, ctx: TaskContext, cfg: dict[str, Any]
+    @staticmethod
+    def _parse_remaining_from_texts(
+        texts: list[MatchResult], norm_labels: list[str]
     ) -> tuple[int | None, str]:
-        """Parse '今日剩餘尋寶次數' via OCR (handles both single-box and split-box layouts)."""
-        frame = ctx.grab()
-        roi = ROI.from_list(cfg.get("remaining_count_roi", [0.02, 0.15, 0.98, 0.96]))
-        labels = [
-            re.sub(r"\s+", "", str(k)).lower()
-            for k in cfg.get("remaining_count_labels", _DEFAULT_COUNT_LABELS)
-        ]
-
-        texts = ctx.vision.scan_texts(frame, roi=roi)
+        """Extract remaining attempts count from a list of OCR MatchResults."""
         if not texts:
             return None, ""
 
-        # 1. Find the OCR box matching '今日剩餘尋寶次數' (or alias)
+        # 1. Exact/substring match against normalized Traditional/Simplified labels
         label_box: MatchResult | None = None
         matched_kw = ""
         for item in texts:
-            norm = re.sub(r"\s+", "", item.label).lower()
-            for kw in labels:
+            norm = _normalize_cn(item.label)
+            for kw in norm_labels:
                 if kw in norm:
                     label_box = item
                     matched_kw = kw
@@ -370,40 +592,162 @@ class PetTreasureTask(BaseTask):
             if label_box is not None:
                 break
 
-        if label_box is None:
+        if label_box is not None:
+            # 1a. Check if the number is inside the same OCR box after the keyword
+            norm_text = _normalize_cn(label_box.label)
+            idx = norm_text.find(matched_kw)
+            tail = norm_text[idx + len(matched_kw) :] if idx >= 0 else norm_text
+            m = _FIRST_INT_RE.search(tail)
+            if m:
+                return int(m.group(1)), label_box.label
+
+            # 1b. Otherwise look for the closest numeric OCR box to the right on the same line
+            label_cy = label_box.y + label_box.height / 2.0
+            max_dy = max(24.0, label_box.height * 1.6)
+            candidates: list[tuple[float, int, str]] = []
+            for item in texts:
+                if item is label_box:
+                    continue
+                item_cy = item.y + item.height / 2.0
+                if abs(item_cy - label_cy) > max_dy:
+                    continue
+                if item.x + item.width < label_box.x:
+                    continue
+                num_m = _FIRST_INT_RE.search(item.label)
+                if num_m:
+                    dx = max(0.0, float(item.x - (label_box.x + label_box.width)))
+                    candidates.append(
+                        (dx, int(num_m.group(1)), f"{label_box.label} {item.label}")
+                    )
+
+            if candidates:
+                candidates.sort(key=lambda c: c[0])
+                _, count_val, combined = candidates[0]
+                return count_val, combined
+
+        # 2. Fuzzy regex fallback for single-character Traditional/Simplified OCR typos
+        for item in texts:
+            norm = _normalize_cn(item.label)
+            fm = _FUZZY_COUNT_RE.search(norm)
+            if fm:
+                return int(fm.group(1)), item.label
+
+        return None, (label_box.label if label_box is not None else "")
+
+    def _read_remaining_via_label_template(
+        self,
+        ctx: TaskContext,
+        frame: np.ndarray,
+        roi: ROI,
+        norm_labels: list[str],
+        cfg: dict[str, Any],
+    ) -> tuple[int | None, str]:
+        """Locate '今日剩餘尋寶次數：' via alpha-masked template and OCR the padded value strip."""
+        label_spec = cfg.get(
+            "remaining_count_label_template",
+            {
+                "template": "pet_treasure/label_remaining_count.png",
+                "threshold": 0.75,
+                "scales": [0.94, 0.97, 1.0, 1.03, 1.06],
+            },
+        )
+        tpl_path = label_spec.get("template") if isinstance(label_spec, dict) else None
+        if not tpl_path or not ctx.vision.has_template(tpl_path):
             return None, ""
 
-        # 2. Check if the number is inside the same OCR box after the keyword
-        norm_text = re.sub(r"\s+", "", label_box.label).lower()
-        idx = norm_text.find(matched_kw)
-        tail = norm_text[idx + len(matched_kw) :] if idx >= 0 else norm_text
-        m = _FIRST_INT_RE.search(tail)
-        if m:
-            return int(m.group(1)), label_box.label
+        label_match = ctx.vision.find_template(
+            frame=frame,
+            template_path=tpl_path,
+            roi=roi,
+            threshold=label_spec.get("threshold", 0.75),
+            check_color=False,
+            scales=label_spec.get("scales"),
+        )
+        if label_match is None:
+            return None, ""
 
-        # 3. Otherwise look for the closest numeric OCR box to the right on the same line
-        label_cy = label_box.y + label_box.height / 2.0
-        max_dy = max(24.0, label_box.height * 1.6)
-        candidates: list[tuple[float, int, str]] = []
-        for item in texts:
-            if item is label_box:
-                continue
-            item_cy = item.y + item.height / 2.0
-            if abs(item_cy - label_cy) > max_dy:
-                continue
-            if item.x + item.width < label_box.x:
-                continue
-            num_m = _FIRST_INT_RE.search(item.label)
-            if num_m:
-                dx = max(0.0, float(item.x - (label_box.x + label_box.width)))
-                candidates.append((dx, int(num_m.group(1)), f"{label_box.label} {item.label}"))
+        frame_h, frame_w = frame.shape[:2]
+        pad = 24
+        right_extra = max(56, int(round(label_match.width * 0.45)))
+        x1 = max(0, label_match.x - 8)
+        y1 = max(0, label_match.y - 8)
+        x2 = min(frame_w, label_match.x + label_match.width + right_extra)
+        y2 = min(frame_h, label_match.y + label_match.height + 8)
+        strip = frame[y1:y2, x1:x2]
+        if strip.size == 0:
+            return None, ""
 
-        if candidates:
-            candidates.sort(key=lambda c: c[0])
-            _, count_val, combined = candidates[0]
-            return count_val, combined
+        # Padding prevents RapidOCR's text detector from dropping tight single-line crops
+        padded = cv2.copyMakeBorder(strip, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+        strip_texts = ctx.vision.scan_texts(padded)
+        count_val, raw = self._parse_remaining_from_texts(strip_texts, norm_labels)
+        if count_val is not None:
+            return count_val, raw
 
-        return None, label_box.label
+        # Check any digit appearing in the right-hand portion of the padded strip
+        right_threshold_x = pad + max(0, (label_match.x - x1) + int(label_match.width * 0.75))
+        for item in strip_texts:
+            if item.x + item.width >= right_threshold_x:
+                m = _FIRST_INT_RE.search(item.label)
+                if m:
+                    return int(m.group(1)), item.label
+
+        # Focused fallback: crop only the colon + number area immediately right of the label
+        dx1 = max(0, label_match.x + label_match.width - 14)
+        digit_crop = frame[y1:y2, dx1:x2]
+        if digit_crop.size > 0:
+            digit_padded = cv2.copyMakeBorder(
+                digit_crop, pad, pad, pad, pad, cv2.BORDER_REPLICATE
+            )
+            for item in ctx.vision.scan_texts(digit_padded):
+                m = _FIRST_INT_RE.search(item.label)
+                if m:
+                    return int(m.group(1)), f"今日剩餘尋寶次數：{item.label}"
+
+        return None, ""
+
+    def _read_remaining_attempts(
+        self, ctx: TaskContext, cfg: dict[str, Any]
+    ) -> tuple[int | None, str]:
+        """Parse '今日剩餘尋寶次數' via template-anchored OCR with full-ROI OCR fallback."""
+        roi = ROI.from_list(cfg.get("remaining_count_roi", [0.0, 0.05, 1.0, 0.99]))
+        norm_labels = [
+            _normalize_cn(str(k))
+            for k in cfg.get("remaining_count_labels", _DEFAULT_COUNT_LABELS)
+        ]
+        retries = max(1, int(cfg.get("remaining_count_retries", 2)))
+        poll_sec = float(cfg.get("remaining_count_poll_sec", 0.3))
+        last_raw = ""
+        last_texts: list[str] = []
+
+        for attempt in range(1, retries + 1):
+            frame = ctx.grab()
+
+            # Strategy 1: Template-anchored precision crop + padded OCR
+            count_val, raw = self._read_remaining_via_label_template(
+                ctx, frame, roi, norm_labels, cfg
+            )
+            if count_val is not None:
+                return count_val, raw
+
+            # Strategy 2: Full-ROI OCR with Traditional/Simplified normalization & split-box pairing
+            texts = ctx.vision.scan_texts(frame, roi=roi)
+            last_texts = [t.label for t in texts]
+            count_val, raw = self._parse_remaining_from_texts(texts, norm_labels)
+            if count_val is not None:
+                return count_val, raw
+            if raw:
+                last_raw = raw
+
+            if attempt < retries:
+                ctx.humanizer.sleep(poll_sec)
+
+        if last_texts:
+            logger.debug(
+                "[pet_treasure] OCR 掃描結果（未匹配剩餘次數）: %s",
+                last_texts[:15],
+            )
+        return None, last_raw
 
     def _try_quick_hunt(self, ctx: TaskContext, cfg: dict[str, Any]) -> int:
         quick_spec = cfg.get(
@@ -412,8 +756,10 @@ class PetTreasureTask(BaseTask):
                 "type": "auto",
                 "template": "pet_treasure/btn_quick_hunt.png",
                 "ocr_text": ["快速尋寶", "快速寻宝"],
-                "roi": [0.05, 0.60, 0.95, 0.98],
+                "roi": [0.02, 0.45, 0.98, 0.99],
                 "threshold": 0.78,
+                "check_color": True,
+                "scales": [0.94, 0.97, 1.0, 1.03, 1.06],
             },
         )
         max_clicks = int(cfg.get("quick_hunt_max_clicks", 1))
@@ -514,3 +860,4 @@ class PetTreasureTask(BaseTask):
         logger.info("[pet_treasure] 點擊右側空白處收合左側選單。")
         ctx.click_normalized(float(pt[0]), float(pt[1]), jitter_px=10)
         ctx.humanizer.random_delay(0.3, 0.5)
+
