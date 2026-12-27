@@ -38,6 +38,10 @@ class SimulatedDailyQuestsGame:
         initial_screen: str = "city",
         initial_exit_overlays: int = 0,
         popup_on_dialog_open: int = 0,
+        header_title_template: str | None = None,
+        header_y: int | None = None,
+        decoy_close_x_pos: tuple[int, int] | None = None,
+        hide_close_x_template: bool = False,
     ) -> None:
         self.screen = initial_screen  # city -> dialog -> reward_popup -> city
         self.return_screen = initial_screen
@@ -54,6 +58,9 @@ class SimulatedDailyQuestsGame:
         self.popup_prompt_text = popup_prompt_text
         self.claim_popup_chain = claim_popup_chain
         self.popup_on_dialog_open = popup_on_dialog_open
+        self.decoy_close_x_pos = decoy_close_x_pos
+        self.hide_close_x_template = hide_close_x_template
+        self.decoy_close_clicked = 0
 
         self.claim_all_clicked = 0
         self.single_claim_clicked = 0
@@ -65,8 +72,19 @@ class SimulatedDailyQuestsGame:
         assert self.tpl_scroll is not None
         assert self.tpl_close_x is not None
 
+        self.tpl_header_title: np.ndarray | None = None
+        if header_title_template:
+            self.tpl_header_title = cv2.imread(str(PROJECT_ROOT / "assets" / header_title_template))
+            assert self.tpl_header_title is not None
+
         self.scroll_pos = (18, 820)
-        self.close_x_pos = (530, 140)
+        if header_y is not None:
+            # Match exact real-game horizontal layout: title centered at x=304, X at +258px, dy=+2px
+            self.header_title_pos = (248, header_y)
+            self.close_x_pos = (546, header_y + 4)
+        else:
+            self.header_title_pos = (248, 136)
+            self.close_x_pos = (530, 140)
         self.claim_all_box = (210, 820, 180, 48)
         self.single_claim_box = (410, 420, 110, 42)
         self.already_claimed_box = (410, 520, 110, 42)
@@ -78,9 +96,22 @@ class SimulatedDailyQuestsGame:
             sh, sw = self.tpl_scroll.shape[:2]
             frame[sy : sy + sh, sx : sx + sw] = self.tpl_scroll
         elif self.screen == "dialog":
-            cx, cy = self.close_x_pos
-            ch, cw = self.tpl_close_x.shape[:2]
-            frame[cy : cy + ch, cx : cx + cw] = self.tpl_close_x
+            if self.tpl_header_title is not None:
+                tx, ty = self.header_title_pos
+                th, tw = self.tpl_header_title.shape[:2]
+                # Draw parchment header bar across dialog width
+                bar_y1 = max(0, ty - 8)
+                bar_y2 = min(1080, ty + th + 10)
+                frame[bar_y1:bar_y2, 26:582] = (148, 186, 214)
+                frame[ty : ty + th, tx : tx + tw] = self.tpl_header_title
+            if self.decoy_close_x_pos is not None:
+                dx, dy = self.decoy_close_x_pos
+                ch, cw = self.tpl_close_x.shape[:2]
+                frame[dy : dy + ch, dx : dx + cw] = self.tpl_close_x
+            if not self.hide_close_x_template:
+                cx, cy = self.close_x_pos
+                ch, cw = self.tpl_close_x.shape[:2]
+                frame[cy : cy + ch, cx : cx + cw] = self.tpl_close_x
             if self.has_claim_all:
                 bx, by, bw, bh = self.claim_all_box
                 frame[by : by + bh, bx : bx + bw] = (40, 200, 80)
@@ -174,6 +205,11 @@ class SimulatedDailyQuestsGame:
             ch, cw = self.tpl_close_x.shape[:2]
             if self._hit(x, y, (cx, cy, cw, ch)):
                 self.screen = "city"
+                return
+            if self.decoy_close_x_pos is not None:
+                dx, dy = self.decoy_close_x_pos
+                if self._hit(x, y, (dx, dy, cw, ch)):
+                    self.decoy_close_clicked += 1
 
 
 def _make_ctx(
@@ -351,6 +387,59 @@ def test_daily_quests_dismisses_click_anywhere_exit_before_closing_x() -> None:
     assert report.details["dismissed_popups"] == 1
     assert report.details["returned_to_town"] is True
     assert game.popup_dismissed == 1
+    assert game.screen == "city"
+
+
+def test_daily_quests_closes_via_growth_quests_header_right_x_over_decoy() -> None:
+    game = SimulatedDailyQuestsGame(
+        has_claim_all=False,
+        single_claims=0,
+        header_title_template="daily_quests/title_growth_quests.png",
+        header_y=430,  # Below legacy 0.35 (378px) ROI cutoff
+        decoy_close_x_pos=(530, 70),
+    )
+    ctx, _ = _make_ctx(game, rng_seed=11)
+
+    report = DailyQuestsTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["returned_to_town"] is True
+    assert game.decoy_close_clicked == 0
+    assert game.screen == "city"
+
+
+def test_daily_quests_closes_via_daily_quests_header_right_x() -> None:
+    game = SimulatedDailyQuestsGame(
+        has_claim_all=True,
+        single_claims=0,
+        popup_prompt_text="點擊任意處退出",
+        header_title_template="daily_quests/title_daily_quests.png",
+        header_y=420,
+    )
+    ctx, _ = _make_ctx(game, rng_seed=22)
+
+    report = DailyQuestsTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["claimed_actions"] == ["全部領取"]
+    assert report.details["returned_to_town"] is True
+    assert game.screen == "city"
+
+
+def test_daily_quests_title_anchor_fallback_clicks_right_of_growth_title() -> None:
+    game = SimulatedDailyQuestsGame(
+        has_claim_all=False,
+        single_claims=0,
+        header_title_template="daily_quests/title_growth_quests.png",
+        header_y=430,
+        hide_close_x_template=True,
+    )
+    ctx, _ = _make_ctx(game, rng_seed=33)
+
+    report = DailyQuestsTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["returned_to_town"] is True
     assert game.screen == "city"
 
 

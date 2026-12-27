@@ -22,11 +22,26 @@ scroll_icon:
 scroll_click_retries: 2
 dialog_open_timeout_sec: 4.0
 
-# 確認已開啟每日任務視窗的文字備援
+# 確認已開啟視窗的標題範本（同時用來鎖定「每日任務」或「成長任務」右手邊的 X 關閉鈕）
+dialog_titles:
+  - type: "template"
+    template: "daily_quests/title_daily_quests.png"
+    roi: [0.15, 0.0, 0.85, 0.60]
+    threshold: 0.78
+    check_color: true
+    scales: [1.0, 0.96, 1.04, 0.92, 1.08]
+  - type: "template"
+    template: "daily_quests/title_growth_quests.png"
+    roi: [0.15, 0.0, 0.85, 0.60]
+    threshold: 0.78
+    check_color: true
+    scales: [1.0, 0.96, 1.04, 0.92, 1.08]
+
+# 確認已開啟每日任務／成長任務視窗的 OCR 文字備援
 dialog_marker:
   type: "ocr"
-  ocr_text: ["每日任務", "成長任務", "活躍度", "每日任务"]
-  roi: [0.10, 0.05, 0.90, 0.35]
+  ocr_text: ["每日任務", "成長任務", "活躍度", "每日任务", "成长任务"]
+  roi: [0.10, 0.02, 0.90, 0.60]
 
 # 2. 「全部領取」與「領取」按鈕設定（預設使用 OCR，可選截圖加速）
 max_claim_rounds: 6
@@ -104,12 +119,15 @@ always_dismiss_after_claim: false
 dismiss_random_area: [0.15, 0.78, 0.85, 0.94]
 dismiss_point: [0.50, 0.88]
 
-# 4. 右上方 X 關閉鈕（已從你的截圖裁切內建）
+# 4. 每日任務／成長任務標題右手邊 X 關閉鈕（已從你的截圖裁切內建，支援多尺度微調與標題定位備援）
 close_max_clicks: 2
 close_wait_timeout_sec: 1.5
+# 標題中心到右側 X 中心的標準比例偏移（608x1080 基準：dx=258px, dy=2px）
+close_title_offset: [0.4243, 0.0019]
 close_button:
   type: "template"
   template: "daily_quests/btn_close_x.png"
-  roi: [0.65, 0.0, 1.0, 0.35]
-  threshold: 0.78
+  roi: [0.60, 0.0, 1.0, 0.60]
+  threshold: 0.76
   check_color: true
+  scales: [1.0, 0.96, 1.04, 0.92, 1.08]

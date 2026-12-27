@@ -57,7 +57,9 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | 檔名 | 說明 | 狀態 / 必要性 |
 | :--- | :--- | :--- |
 | `daily_quests/scroll_icon.png` | 主城左下「卷軸」圖示（已去右上紅點數字與背景） | **已內建** |
-| `daily_quests/btn_close_x.png` | 每日任務視窗右上方 `X` 關閉鈕 | **已內建** |
+| `daily_quests/btn_close_x.png` | 每日任務／成長任務標題右手邊 `X` 關閉鈕 | **已內建** |
+| `daily_quests/title_daily_quests.png` | 「每日任務」標題欄文字（用來確認視窗並定位右側 `X`） | **已內建** |
+| `daily_quests/title_growth_quests.png` | 「成長任務」標題欄文字（用來確認視窗並定位右側 `X`） | **已內建** |
 | `daily_quests/btn_claim_all.png` | 「全部領取」按鈕 | 選填（預設 OCR 辨識） |
 | `daily_quests/btn_claim.png` | 單項「領取」按鈕 | 選填（預設 OCR 精確辨識，避免誤點「已領取」） |
 

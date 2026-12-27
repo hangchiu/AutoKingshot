@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import logging
 import random
+import time
 from typing import Any
 
+import cv2
 import numpy as np
 
 from core.engine import BaseTask, TaskContext, register_task
@@ -143,11 +145,190 @@ class DailyQuestsTask(BaseTask):
             {
                 "type": "template",
                 "template": "daily_quests/btn_close_x.png",
-                "roi": [0.65, 0.0, 1.0, 0.35],
-                "threshold": 0.78,
+                "roi": [0.60, 0.0, 1.0, 0.60],
+                "threshold": 0.76,
                 "check_color": True,
+                "scales": [1.0, 0.96, 1.04, 0.92, 1.08],
             },
         )
+
+    def _dialog_title_specs(self, cfg: dict[str, Any]) -> list[dict[str, Any]]:
+        custom = cfg.get("dialog_titles")
+        if custom:
+            return list(custom)
+        return [
+            {
+                "type": "template",
+                "template": "daily_quests/title_daily_quests.png",
+                "roi": [0.15, 0.0, 0.85, 0.60],
+                "threshold": 0.78,
+                "check_color": True,
+                "scales": [1.0, 0.96, 1.04, 0.92, 1.08],
+            },
+            {
+                "type": "template",
+                "template": "daily_quests/title_growth_quests.png",
+                "roi": [0.15, 0.0, 0.85, 0.60],
+                "threshold": 0.78,
+                "check_color": True,
+                "scales": [1.0, 0.96, 1.04, 0.92, 1.08],
+            },
+        ]
+
+    def _find_dialog_title(
+        self,
+        ctx: TaskContext,
+        frame: np.ndarray,
+        cfg: dict[str, Any],
+        *,
+        allow_ocr: bool = False,
+    ) -> MatchResult | None:
+        """Locate the '每日任務' or '成長任務' header title."""
+        for spec in self._dialog_title_specs(cfg):
+            match = ctx.find_target(frame, spec)
+            if match is not None:
+                return match
+
+        if allow_ocr:
+            ocr_spec = {
+                "type": "ocr",
+                "ocr_text": ["每日任務", "成長任務", "每日任务", "成长任务"],
+                "roi": [0.15, 0.0, 0.85, 0.60],
+            }
+            return ctx.find_target(frame, ocr_spec)
+
+        return None
+
+    @staticmethod
+    def _patch_mean_value(
+        frame: np.ndarray, box: tuple[int, int, int, int]
+    ) -> float:
+        h, w = frame.shape[:2]
+        x1 = max(0, min(w - 1, int(box[0])))
+        y1 = max(0, min(h - 1, int(box[1])))
+        x2 = max(x1 + 1, min(w, int(box[2])))
+        y2 = max(y1 + 1, min(h, int(box[3])))
+        patch = frame[y1:y2, x1:x2]
+        hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        return float(np.mean(hsv[:, :, 2]))
+
+    def _find_close_button_for_title(
+        self,
+        ctx: TaskContext,
+        frame: np.ndarray,
+        title_match: MatchResult,
+        cfg: dict[str, Any],
+        *,
+        allow_geometry_fallback: bool = True,
+    ) -> MatchResult | None:
+        """Find the close 'X' on the right side of the matched '每日任務'/'成長任務' title."""
+        frame_h, frame_w = frame.shape[:2]
+        rx1 = min(0.95, max(0.0, (title_match.x + title_match.width) / float(frame_w)))
+        half_h = max(44.0 * (frame_h / 1080.0), title_match.height * 1.6)
+        ry1 = max(0.0, (title_match.center[1] - half_h) / float(frame_h))
+        ry2 = min(1.0, (title_match.center[1] + half_h) / float(frame_h))
+        right_roi = [rx1, ry1, 1.0, ry2]
+
+        base_spec = dict(self._close_button_spec(cfg))
+        base_spec["roi"] = right_roi
+        match = ctx.find_target(frame, base_spec)
+        if match is not None:
+            return match
+
+        if not allow_geometry_fallback:
+            return None
+
+        # Relax color check slightly on the exact right-side header band if the patch isn't dimmed
+        relaxed_spec = dict(base_spec)
+        relaxed_spec["check_color"] = False
+        relaxed_spec["threshold"] = max(0.80, float(base_spec.get("threshold", 0.76)))
+        relaxed = ctx.find_target(frame, relaxed_spec)
+        if relaxed is not None and self._patch_mean_value(frame, relaxed.box) >= 80.0:
+            return relaxed
+
+        # Geometry-anchored fallback relative to '每日任務' / '成長任務' header center
+        offset = cfg.get("close_title_offset", [0.4243, 0.0019])
+        dx = float(offset[0]) * frame_w
+        dy = float(offset[1]) * frame_h
+        box_w = max(24, int(round(33 * frame_w / 608.0)))
+        box_h = max(24, int(round(34 * frame_h / 1080.0)))
+        min_cx = min(
+            frame_w - box_w // 2 - 2,
+            title_match.x + title_match.width + box_w // 2 + 8,
+        )
+        cx = int(round(title_match.center[0] + dx))
+        cy = int(round(title_match.center[1] + dy))
+        cx = max(min_cx, min(frame_w - box_w // 2 - 2, cx))
+        cy = max(box_h // 2 + 2, min(frame_h - box_h // 2 - 2, cy))
+        x1 = max(0, cx - box_w // 2)
+        y1 = max(0, cy - box_h // 2)
+
+        if self._patch_mean_value(frame, (x1, y1, x1 + box_w, y1 + box_h)) >= 90.0:
+            return MatchResult(
+                x=x1,
+                y=y1,
+                width=box_w,
+                height=box_h,
+                confidence=min(title_match.confidence, 0.85),
+                label=f"{title_match.label}->close_x",
+                method="title_anchor",
+            )
+        return None
+
+    def _find_close_button(
+        self,
+        ctx: TaskContext,
+        frame: np.ndarray,
+        cfg: dict[str, Any],
+        *,
+        allow_ocr_fallback: bool = True,
+    ) -> MatchResult | None:
+        """Locate the close 'X' button, preferring the X to the right of '每日任務'/'成長任務'."""
+        # 1. Anchor to '每日任務' / '成長任務' title template so we pick the exact header X
+        title_match = self._find_dialog_title(ctx, frame, cfg, allow_ocr=False)
+        if title_match is not None:
+            anchored = self._find_close_button_for_title(
+                ctx,
+                frame,
+                title_match,
+                cfg,
+                allow_geometry_fallback=allow_ocr_fallback,
+            )
+            if anchored is not None:
+                return anchored
+
+        # 2. Direct close 'X' template search across the expanded upper/mid-right ROI
+        direct = ctx.find_target(frame, self._close_button_spec(cfg))
+        if direct is not None:
+            return direct
+
+        # 3. OCR fallback for '每日任務' / '成長任務' title + right-side X anchor
+        if allow_ocr_fallback:
+            ocr_title = self._find_dialog_title(ctx, frame, cfg, allow_ocr=True)
+            if ocr_title is not None:
+                return self._find_close_button_for_title(
+                    ctx, frame, ocr_title, cfg, allow_geometry_fallback=True
+                )
+
+        return None
+
+    def _wait_for_close_button(
+        self,
+        ctx: TaskContext,
+        cfg: dict[str, Any],
+        timeout_sec: float,
+        poll_sec: float = 0.25,
+    ) -> tuple[MatchResult | None, np.ndarray]:
+        deadline = time.monotonic() + timeout_sec
+        frame = ctx.grab()
+        while True:
+            match = self._find_close_button(ctx, frame, cfg, allow_ocr_fallback=True)
+            if match is not None:
+                return match, frame
+            if time.monotonic() >= deadline:
+                return None, frame
+            ctx.humanizer.sleep(poll_sec)
+            frame = ctx.grab()
 
     def _exit_anywhere_spec(self, cfg: dict[str, Any]) -> dict[str, Any]:
         return cfg.get(
@@ -276,8 +457,9 @@ class DailyQuestsTask(BaseTask):
     def _is_dialog_open(
         self, ctx: TaskContext, frame: np.ndarray, cfg: dict[str, Any]
     ) -> bool:
-        close_spec = self._close_button_spec(cfg)
-        if ctx.find_target(frame, close_spec) is not None:
+        if self._find_dialog_title(ctx, frame, cfg, allow_ocr=False) is not None:
+            return True
+        if self._find_close_button(ctx, frame, cfg, allow_ocr_fallback=False) is not None:
             return True
         marker_spec = cfg.get("dialog_marker")
         if marker_spec and ctx.find_target(frame, marker_spec) is not None:
@@ -420,7 +602,6 @@ class DailyQuestsTask(BaseTask):
         self, ctx: TaskContext, cfg: dict[str, Any]
     ) -> int:
         max_clicks = max(1, int(cfg.get("max_dismiss_clicks", 5)))
-        close_spec = self._close_button_spec(cfg)
         always_dismiss = bool(cfg.get("always_dismiss_after_claim", False))
         dismissed = 0
 
@@ -448,7 +629,10 @@ class DailyQuestsTask(BaseTask):
 
             # 2. If top-right 'X' is covered/dimmed by the reward overlay (or always_dismiss on first pass),
             #    click anywhere randomly in the safe area to exit the reward screen
-            close_visible = ctx.find_target(frame, close_spec) is not None
+            close_visible = (
+                self._find_close_button(ctx, frame, cfg, allow_ocr_fallback=False)
+                is not None
+            )
             if not close_visible or (attempt == 1 and always_dismiss):
                 pos = self._click_anywhere_to_exit(ctx, cfg)
                 dismissed += 1
@@ -466,7 +650,6 @@ class DailyQuestsTask(BaseTask):
     def _close_to_town(
         self, ctx: TaskContext, cfg: dict[str, Any]
     ) -> tuple[bool, int]:
-        close_spec = self._close_button_spec(cfg)
         max_clicks = int(cfg.get("close_max_clicks", 2))
         wait_timeout = float(cfg.get("close_wait_timeout_sec", 1.5))
         clicked_any = False
@@ -478,20 +661,23 @@ class DailyQuestsTask(BaseTask):
 
         for step in range(1, max_clicks + 1):
             timeout = wait_timeout if step == 1 else 0.5
-            match, frame = ctx.wait_for_target(close_spec, timeout_sec=timeout, poll_sec=0.25)
+            match, frame = self._wait_for_close_button(
+                ctx, cfg, timeout_sec=timeout, poll_sec=0.25
+            )
             if match is None:
                 count, frame = self._dismiss_exit_prompts(ctx, cfg, frame=frame)
                 dismissed_total += count
                 if count > 0:
-                    match, frame = ctx.wait_for_target(
-                        close_spec, timeout_sec=wait_timeout, poll_sec=0.25
+                    match, frame = self._wait_for_close_button(
+                        ctx, cfg, timeout_sec=wait_timeout, poll_sec=0.25
                     )
                 if match is None:
                     break
 
             logger.info(
-                "[daily_quests] 點擊右上方 X 返回城鎮主畫面 (第 %d 次, conf=%.2f, pos=%s)",
+                "[daily_quests] 點擊標題右側 X 返回城鎮主畫面 (第 %d 次, method=%s, conf=%.2f, pos=%s)",
                 step,
+                match.method,
                 match.confidence,
                 match.center,
             )
@@ -502,5 +688,5 @@ class DailyQuestsTask(BaseTask):
             ctx.humanizer.random_delay(0.45, 0.75)
 
         if not clicked_any:
-            logger.warning("[daily_quests] 未偵測到右上方 X（可能已返回城鎮主畫面）。")
+            logger.warning("[daily_quests] 未偵測到每日任務／成長任務右側 X（可能已返回城鎮主畫面）。")
         return clicked_any, dismissed_total
