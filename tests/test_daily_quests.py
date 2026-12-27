@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from pathlib import Path
 from typing import Any
 
@@ -32,16 +33,32 @@ class SimulatedDailyQuestsGame:
         single_claims: int = 0,
         has_already_claimed_text: bool = True,
         single_claim_opens_popup: bool = True,
+        popup_prompt_text: str = "點擊空白處繼續",
+        claim_popup_chain: int = 1,
+        initial_screen: str = "city",
+        initial_exit_overlays: int = 0,
+        popup_on_dialog_open: int = 0,
     ) -> None:
-        self.screen = "city"  # city -> dialog -> reward_popup -> city
+        self.screen = initial_screen  # city -> dialog -> reward_popup -> city
+        self.return_screen = initial_screen
+        self.popup_layers_left = 0
+        if initial_exit_overlays > 0:
+            self.return_screen = initial_screen
+            self.screen = "reward_popup"
+            self.popup_layers_left = initial_exit_overlays
+
         self.has_claim_all = has_claim_all
         self.single_claims_left = single_claims
         self.has_already_claimed_text = has_already_claimed_text
         self.single_claim_opens_popup = single_claim_opens_popup
+        self.popup_prompt_text = popup_prompt_text
+        self.claim_popup_chain = claim_popup_chain
+        self.popup_on_dialog_open = popup_on_dialog_open
 
         self.claim_all_clicked = 0
         self.single_claim_clicked = 0
         self.popup_dismissed = 0
+        self.dismiss_clicks: list[tuple[int, int]] = []
 
         self.tpl_scroll = cv2.imread(str(PROJECT_ROOT / "assets/daily_quests/scroll_icon.png"))
         self.tpl_close_x = cv2.imread(str(PROJECT_ROOT / "assets/daily_quests/btn_close_x.png"))
@@ -106,7 +123,7 @@ class SimulatedDailyQuestsGame:
             return results
 
         if self.screen == "reward_popup":
-            return [[_box_xywh(140, 720, 200, 30), "點擊空白處繼續", 0.95]]
+            return [[_box_xywh(140, 720, 200, 30), self.popup_prompt_text, 0.95]]
         return []
 
     @staticmethod
@@ -114,30 +131,44 @@ class SimulatedDailyQuestsGame:
         bx, by, bw, bh = box
         return bx <= x <= bx + bw and by <= y <= by + bh
 
+    def _open_popup(self, layers: int, return_to: str = "dialog") -> None:
+        if layers > 0:
+            self.return_screen = return_to
+            self.popup_layers_left = layers
+            self.screen = "reward_popup"
+
     def handle_click(self, x: int, y: int) -> None:
         if self.screen == "city":
             sx, sy = self.scroll_pos
             sh, sw = self.tpl_scroll.shape[:2]
             if self._hit(x, y, (sx, sy, sw, sh)):
-                self.screen = "dialog"
+                if self.popup_on_dialog_open > 0:
+                    layers = self.popup_on_dialog_open
+                    self.popup_on_dialog_open = 0
+                    self._open_popup(layers, return_to="dialog")
+                else:
+                    self.screen = "dialog"
             return
 
         if self.screen == "reward_popup":
             self.popup_dismissed += 1
-            self.screen = "dialog"
+            self.dismiss_clicks.append((x, y))
+            self.popup_layers_left = max(0, self.popup_layers_left - 1)
+            if self.popup_layers_left == 0:
+                self.screen = self.return_screen
             return
 
         if self.screen == "dialog":
             if self.has_claim_all and self._hit(x, y, self.claim_all_box):
                 self.claim_all_clicked += 1
                 self.has_claim_all = False
-                self.screen = "reward_popup"
+                self._open_popup(self.claim_popup_chain, return_to="dialog")
                 return
             if self.single_claims_left > 0 and self._hit(x, y, self.single_claim_box):
                 self.single_claim_clicked += 1
                 self.single_claims_left -= 1
                 if self.single_claim_opens_popup:
-                    self.screen = "reward_popup"
+                    self._open_popup(self.claim_popup_chain, return_to="dialog")
                 return
             cx, cy = self.close_x_pos
             ch, cw = self.tpl_close_x.shape[:2]
@@ -145,7 +176,11 @@ class SimulatedDailyQuestsGame:
                 self.screen = "city"
 
 
-def _make_ctx(game: SimulatedDailyQuestsGame) -> tuple[TaskContext, Notifier]:
+def _make_ctx(
+    game: SimulatedDailyQuestsGame,
+    *,
+    rng_seed: int | None = None,
+) -> tuple[TaskContext, Notifier]:
     reg = TaskRegistry()
     reg.load_plugins_from_package("tasks.plugins")
     reg.load_yaml_configs(PROJECT_ROOT / "tasks/configs")
@@ -157,6 +192,8 @@ def _make_ctx(game: SimulatedDailyQuestsGame) -> tuple[TaskContext, Notifier]:
             "close_wait_timeout_sec": 0.4,
             "before_dismiss_min_sec": 0.0,
             "before_dismiss_max_sec": 0.0,
+            "after_dismiss_min_sec": 0.0,
+            "after_dismiss_max_sec": 0.0,
         }
     )
 
@@ -177,7 +214,8 @@ def _make_ctx(game: SimulatedDailyQuestsGame) -> tuple[TaskContext, Notifier]:
                 click_hold_max_sec=0.0,
                 action_delay_min_sec=0.0,
                 action_delay_max_sec=0.0,
-            )
+            ),
+            rng=random.Random(rng_seed) if rng_seed is not None else None,
         ),
         notifier=notifier,
         task_config=cfg,
@@ -232,6 +270,88 @@ def test_daily_quests_nothing_to_claim_closes_x_cleanly() -> None:
     assert game.popup_dismissed == 0
     assert game.screen == "city"
     assert any("無可領取" in m for m in notifier.history)
+
+
+def test_daily_quests_detects_click_anywhere_exit_and_clicks_random_spot() -> None:
+    game = SimulatedDailyQuestsGame(
+        has_claim_all=True,
+        single_claims=1,
+        popup_prompt_text="點擊任意處退出",
+        claim_popup_chain=2,
+    )
+    ctx, _ = _make_ctx(game, rng_seed=42)
+
+    report = DailyQuestsTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["claimed_actions"] == ["全部領取", "領取"]
+    assert report.details["dismissed_popups"] == 4
+    assert report.details["returned_to_town"] is True
+    assert game.popup_dismissed == 4
+    assert game.screen == "city"
+    # All random clicks stay inside the 608x1080 viewport and vary across dismissals
+    assert len(set(game.dismiss_clicks)) >= 3
+    for px, py in game.dismiss_clicks:
+        assert 0 <= px <= 608
+        assert 0 <= py <= 1080
+
+
+def test_daily_quests_dismisses_click_anywhere_exit_blocking_startup() -> None:
+    game = SimulatedDailyQuestsGame(
+        has_claim_all=True,
+        single_claims=0,
+        popup_prompt_text="點擊任意處退出",
+        initial_screen="city",
+        initial_exit_overlays=1,
+    )
+    ctx, _ = _make_ctx(game, rng_seed=7)
+
+    report = DailyQuestsTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["claimed_actions"] == ["全部領取"]
+    assert report.details["dismissed_popups"] == 2
+    assert report.details["returned_to_town"] is True
+    assert game.popup_dismissed == 2
+    assert game.screen == "city"
+
+
+def test_daily_quests_dismisses_click_anywhere_exit_on_dialog_open() -> None:
+    game = SimulatedDailyQuestsGame(
+        has_claim_all=False,
+        single_claims=0,
+        popup_prompt_text="點擊任意處退出",
+        popup_on_dialog_open=1,
+    )
+    ctx, _ = _make_ctx(game, rng_seed=99)
+
+    report = DailyQuestsTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["claimed_actions"] == []
+    assert report.details["dismissed_popups"] == 1
+    assert report.details["returned_to_town"] is True
+    assert game.popup_dismissed == 1
+    assert game.screen == "city"
+
+
+def test_daily_quests_dismisses_click_anywhere_exit_before_closing_x() -> None:
+    game = SimulatedDailyQuestsGame(
+        has_claim_all=False,
+        single_claims=0,
+        popup_prompt_text="點擊任意處退出",
+        initial_screen="dialog",
+        initial_exit_overlays=1,
+    )
+    ctx, _ = _make_ctx(game, rng_seed=123)
+
+    report = DailyQuestsTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["dismissed_popups"] == 1
+    assert report.details["returned_to_town"] is True
+    assert game.popup_dismissed == 1
+    assert game.screen == "city"
 
 
 def test_registry_discovers_daily_quests() -> None:
