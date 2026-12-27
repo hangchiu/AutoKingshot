@@ -135,3 +135,29 @@ def test_ocr_output_supports_v2_and_legacy_formats(tmp_path: Path) -> None:
     assert m_v1 is not None
     assert m_v1.label == "發佈"
 
+
+def test_find_all_templates_multiscale_color(tmp_path: Path) -> None:
+    icon = _make_distinct_icon((32, 32), color=(40, 210, 80))
+    _save_png(tmp_path / "drop.png", icon)
+
+    frame = np.full((1080, 608, 3), 25, dtype=np.uint8)
+    # Place 1.0x copy and 1.35x zoomed copy (with brightness shift)
+    frame[220:252, 100:132] = icon
+    zoomed = cv2.resize(icon, (43, 43), interpolation=cv2.INTER_CUBIC)
+    zoomed_bright = np.clip(zoomed.astype(np.int16) + 25, 0, 255).astype(np.uint8)
+    frame[520:563, 300:343] = zoomed_bright
+
+    vision = VisionEngine(assets_dir=tmp_path, config=VisionConfig(enable_ocr=False))
+    matches = vision.find_all_templates(
+        frame,
+        "drop.png",
+        threshold=0.78,
+        use_color=True,
+        scales=[0.85, 1.0, 1.2, 1.35, 1.5],
+        min_distance=30,
+    )
+    assert len(matches) == 2
+    assert abs(matches[0].center[0] - 116) <= 3 and abs(matches[0].center[1] - 236) <= 3
+    assert abs(matches[1].center[0] - 321) <= 3 and abs(matches[1].center[1] - 541) <= 3
+
+

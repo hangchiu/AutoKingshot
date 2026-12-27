@@ -278,6 +278,121 @@ def test_fountain_of_life_same_spot_guard_prevents_infinite_loop() -> None:
     assert game.collected_drop_ids.count(1) == 1
 
 
+def test_fountain_of_life_zoomed_rippled_and_finger_occluded_drops() -> None:
+    """Verify zoomed-in camera (1.2x/1.35x), yellow/white ripple glow, and guiding finger overlay."""
+    tpl_drop = cv2.imread(str(PROJECT_ROOT / "assets/fountain_of_life/water_drop.png"))
+    tpl_zoomed = cv2.imread(
+        str(PROJECT_ROOT / "assets/fountain_of_life/water_drop_zoomed.png")
+    )
+    tpl_back = cv2.imread(str(PROJECT_ROOT / "assets/auto_decree/btn_back.png"))
+    assert tpl_drop is not None and tpl_zoomed is not None and tpl_back is not None
+
+    # Build 3 distinct drops on a grass-like canvas with blue & green decoys:
+    # 0: 1.0x normal bubble
+    # 1: 1.25x scaled drop with yellow-white ripple glow
+    # 2: real zoomed drop (water_drop_zoomed) with simulated white guiding finger overlapping bottom-right
+    def _wrap_bubble(drop_img: np.ndarray, add_ripple: bool = False, add_finger: bool = False) -> np.ndarray:
+        dh, dw = drop_img.shape[:2]
+        pad = 10
+        box = np.full((dh + pad * 2, dw + pad * 2, 3), (50, 248, 80), dtype=np.uint8)
+        cv2.rectangle(box, (1, 1), (box.shape[1] - 2, box.shape[0] - 2), (20, 20, 20), 2)
+        box[pad : pad + dh, pad : pad + dw] = drop_img
+        if add_ripple:
+            glow = np.full_like(box, (180, 255, 255))
+            box = cv2.addWeighted(box, 0.78, glow, 0.22, 0)
+        if add_finger:
+            # Draw white/gray gloved finger over bottom-right corner of the green bubble
+            fh, fw = box.shape[:2]
+            cv2.rectangle(box, (int(fw * 0.55), int(fh * 0.78)), (fw - 1, fh - 1), (225, 225, 225), -1)
+        return box
+
+    drop_imgs = [
+        (0, (90, 280), _wrap_bubble(tpl_drop)),
+        (
+            1,
+            (360, 400),
+            _wrap_bubble(
+                cv2.resize(tpl_drop, (33, 38), interpolation=cv2.INTER_CUBIC),
+                add_ripple=True,
+            ),
+        ),
+        (2, (200, 560), _wrap_bubble(tpl_zoomed, add_ripple=True, add_finger=True)),
+    ]
+    active = list(drop_imgs)
+    state = {"screen": "fountain", "collected": []}
+    back_pos = (16, 24)
+
+    def render() -> np.ndarray:
+        frame = np.full((1080, 608, 3), (82, 176, 135), dtype=np.uint8)
+        if state["screen"] != "fountain":
+            return frame
+        # Grass decoys that must NOT be clicked
+        cv2.circle(frame, (490, 700), 22, (230, 180, 40), -1)
+        cv2.rectangle(frame, (440, 240), (500, 300), (60, 250, 80), -1)
+        bh, bw = tpl_back.shape[:2]
+        frame[back_pos[1] : back_pos[1] + bh, back_pos[0] : back_pos[0] + bw] = tpl_back
+        for _, (dx, dy), img in active:
+            ih, iw = img.shape[:2]
+            frame[dy : dy + ih, dx : dx + iw] = img
+        return frame
+
+    def on_click(x: int, y: int) -> None:
+        if state["screen"] != "fountain":
+            return
+        for idx, (drop_id, (dx, dy), img) in enumerate(active):
+            ih, iw = img.shape[:2]
+            if dx <= x <= dx + iw and dy <= y <= dy + ih:
+                state["collected"].append(drop_id)
+                active.pop(idx)
+                return
+        bh, bw = tpl_back.shape[:2]
+        if back_pos[0] <= x <= back_pos[0] + bw and back_pos[1] <= y <= back_pos[1] + bh:
+            state["screen"] = "city"
+
+    reg = TaskRegistry()
+    reg.load_plugins_from_package("tasks.plugins")
+    reg.load_yaml_configs(PROJECT_ROOT / "tasks/configs")
+    _, cfg = reg.create_task("fountain_of_life")
+    cfg = dict(cfg)
+    cfg.update(
+        {
+            "water_drop_initial_timeout_sec": 0.2,
+            "rescan_after_empty_sec": 0.05,
+            "after_drop_click_min_sec": 0.0,
+            "after_drop_click_max_sec": 0.0,
+            "back_wait_timeout_sec": 0.3,
+        }
+    )
+    ctx = TaskContext(
+        app_config=AppConfig(),
+        controller=MockController(frame_provider=render, on_click=on_click),
+        vision=VisionEngine(
+            assets_dir=PROJECT_ROOT / "assets",
+            config=VisionConfig(enable_ocr=False),
+            reference_size=(608, 1080),
+        ),
+        humanizer=Humanizer(
+            HumanizeConfig(
+                click_jitter_ratio=0.05,
+                click_hold_min_sec=0.0,
+                click_hold_max_sec=0.0,
+                action_delay_min_sec=0.0,
+                action_delay_max_sec=0.0,
+            )
+        ),
+        notifier=Notifier(beep_on_notify=False),
+        task_config=cfg,
+    )
+
+    report = FountainOfLifeTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["drops_clicked"] == 3
+    assert report.details["returned_to_town"] is True
+    assert sorted(state["collected"]) == [0, 1, 2]
+    assert state["screen"] == "city"
+
+
 def test_registry_discovers_fountain_of_life() -> None:
     reg = TaskRegistry()
     reg.load_plugins_from_package("tasks.plugins")

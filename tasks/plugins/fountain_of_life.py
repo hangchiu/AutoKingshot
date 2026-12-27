@@ -15,6 +15,7 @@ import logging
 import time
 from typing import Any
 
+import cv2
 import numpy as np
 
 from core.engine import BaseTask, TaskContext, register_task
@@ -321,31 +322,149 @@ class FountainOfLifeTask(BaseTask):
         spec = cfg.get(
             "water_drop",
             {
-                "template": "fountain_of_life/water_drop.png",
                 "roi": [0.02, 0.08, 0.98, 0.92],
-                "threshold": 0.75,
-                "check_color": True,
-                "max_color_diff": 40.0,
+                "threshold": 0.72,
+                "use_color": True,
+                "check_color": False,
                 "min_distance": 32,
+                "verify_drop_hsv": True,
+                "min_cyan_ratio": 0.15,
+                "min_lime_ratio": 0.08,
+                "templates": [
+                    {
+                        "template": "fountain_of_life/water_drop_zoomed.png",
+                        "scales": [0.90, 1.0, 1.12],
+                    },
+                    {
+                        "template": "fountain_of_life/water_drop.png",
+                        "scales": [0.75, 0.85, 0.95, 1.0, 1.12, 1.25, 1.35, 1.45, 1.60],
+                    },
+                ],
             },
         )
-        return ctx.vision.find_all_templates(
-            frame=frame,
-            template_path=spec.get("template", "fountain_of_life/water_drop.png"),
-            roi=spec.get("roi", [0.02, 0.08, 0.98, 0.92]),
-            threshold=float(spec.get("threshold", 0.75)),
-            check_color=bool(spec.get("check_color", True)),
-            max_color_diff=spec.get("max_color_diff", 40.0),
-            min_distance=int(spec.get("min_distance", 32)),
+        roi = spec.get("roi", [0.02, 0.08, 0.98, 0.92])
+        default_threshold = float(spec.get("threshold", 0.72))
+        use_color = bool(spec.get("use_color", True))
+        check_color = bool(spec.get("check_color", False))
+        max_color_diff = spec.get("max_color_diff", 40.0)
+        min_distance = int(spec.get("min_distance", 32))
+
+        tpl_entries: list[dict[str, Any]] = []
+        if spec.get("templates"):
+            for entry in spec["templates"]:
+                if isinstance(entry, str):
+                    tpl_entries.append({"template": entry})
+                else:
+                    tpl_entries.append(dict(entry))
+        else:
+            tpl_entries.append(
+                {
+                    "template": spec.get("template", "fountain_of_life/water_drop.png"),
+                    "scales": spec.get(
+                        "scales", [0.75, 0.85, 0.95, 1.0, 1.12, 1.25, 1.35, 1.45, 1.60]
+                    ),
+                }
+            )
+
+        raw_matches: list[MatchResult] = []
+        for entry in tpl_entries:
+            tpl_path = entry.get("template")
+            if not tpl_path or not ctx.vision.has_template(tpl_path):
+                continue
+            hits = ctx.vision.find_all_templates(
+                frame=frame,
+                template_path=tpl_path,
+                roi=entry.get("roi", roi),
+                threshold=float(entry.get("threshold", default_threshold)),
+                check_color=bool(entry.get("check_color", check_color)),
+                max_color_diff=entry.get("max_color_diff", max_color_diff),
+                min_distance=int(entry.get("min_distance", min_distance)),
+                use_color=bool(entry.get("use_color", use_color)),
+                scales=entry.get("scales", spec.get("scales")),
+            )
+            raw_matches.extend(hits)
+
+        if not raw_matches:
+            return []
+
+        # Cross-template NMS so the same drop matched by both normal and zoomed templates counts once
+        raw_matches.sort(key=lambda m: m.confidence, reverse=True)
+        verify_hsv = bool(spec.get("verify_drop_hsv", True))
+        min_cyan = float(spec.get("min_cyan_ratio", 0.15))
+        min_lime = float(spec.get("min_lime_ratio", 0.08))
+
+        deduped: list[MatchResult] = []
+        for match in raw_matches:
+            cx, cy = match.center
+            if any(
+                abs(cx - k.center[0]) < min_distance and abs(cy - k.center[1]) < min_distance
+                for k in deduped
+            ):
+                continue
+            if verify_hsv and not self._passes_water_drop_hsv(
+                frame, match, min_cyan_ratio=min_cyan, min_lime_ratio=min_lime
+            ):
+                logger.debug(
+                    "[fountain_of_life] 候選水滴 (%s, conf=%.2f) 未通過藍綠 HSV 檢核，略過。",
+                    match.center,
+                    match.confidence,
+                )
+                continue
+            deduped.append(match)
+
+        deduped.sort(key=lambda m: (m.y // 36, m.x))
+        return deduped
+
+    @staticmethod
+    def _passes_water_drop_hsv(
+        frame: np.ndarray,
+        match: MatchResult,
+        min_cyan_ratio: float = 0.15,
+        min_lime_ratio: float = 0.08,
+    ) -> bool:
+        """Verify matched drop has cyan-blue droplet interior + bright lime/yellow-green bubble pixels."""
+        frame_h, frame_w = frame.shape[:2]
+        x1, y1, x2, y2 = match.box
+        x1 = max(0, min(frame_w - 1, x1))
+        y1 = max(0, min(frame_h - 1, y1))
+        x2 = max(x1 + 1, min(frame_w, x2))
+        y2 = max(y1 + 1, min(frame_h, y2))
+
+        patch = frame[y1:y2, x1:x2]
+        if patch.size == 0:
+            return False
+        hsv_inner = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+        cyan_mask = (
+            (hsv_inner[:, :, 0] >= 82)
+            & (hsv_inner[:, :, 0] <= 130)
+            & (hsv_inner[:, :, 1] >= 50)
+            & (hsv_inner[:, :, 2] >= 80)
         )
+        if float(np.mean(cyan_mask)) < min_cyan_ratio:
+            return False
+
+        margin = max(4, int(round((x2 - x1) * 0.25)))
+        ox1 = max(0, x1 - margin)
+        oy1 = max(0, y1 - margin)
+        ox2 = min(frame_w, x2 + margin)
+        oy2 = min(frame_h, y2 + margin)
+        outer = frame[oy1:oy2, ox1:ox2]
+        hsv_outer = cv2.cvtColor(outer, cv2.COLOR_BGR2HSV)
+        lime_mask = (
+            (hsv_outer[:, :, 0] >= 22)
+            & (hsv_outer[:, :, 0] <= 80)
+            & (hsv_outer[:, :, 1] >= 100)
+            & (hsv_outer[:, :, 2] >= 195)
+        )
+        return float(np.mean(lime_mask)) >= min_lime_ratio
 
     def _collect_all_water_drops(self, ctx: TaskContext, cfg: dict[str, Any]) -> int:
         """Detect and click all water drop icons until none remain (with repeat-spot guard)."""
         max_clicks = int(cfg.get("max_drop_clicks", 30))
-        initial_timeout = float(cfg.get("water_drop_initial_timeout_sec", 2.0))
+        initial_timeout = float(cfg.get("water_drop_initial_timeout_sec", 3.5))
         rescan_delay = float(cfg.get("rescan_after_empty_sec", 0.6))
         max_same_spot = int(cfg.get("max_same_spot_clicks", 2))
-        same_spot_radius = int(cfg.get("same_spot_radius_px", 24))
+        same_spot_radius = int(cfg.get("same_spot_radius_px", 30))
         after_min = float(cfg.get("after_drop_click_min_sec", 0.35))
         after_max = float(cfg.get("after_drop_click_max_sec", 0.60))
 

@@ -176,51 +176,86 @@ class VisionEngine:
         max_color_diff: float | None = None,
         min_distance: int | None = None,
         max_matches: int = 30,
+        use_color: bool = False,
+        scales: list[float] | None = None,
     ) -> list[MatchResult]:
-        """Find all non-overlapping occurrences of `template_path` inside `frame` (sorted top-to-bottom, left-to-right)."""
+        """Find all non-overlapping occurrences of `template_path` inside `frame`.
+
+        Supports optional 3-channel BGR matching (`use_color=True`, which preserves
+        chromatic contrast while staying invariant to brightness/ripple shifts) and
+        multi-scale search (`scales=[0.8, 1.0, 1.35, ...]`) with cross-scale NMS.
+        """
         template = self.load_template(template_path)
         if template is None:
             return []
 
         frame_h, frame_w = frame.shape[:2]
-        scaled_tpl = self._scale_template_for_frame(template, (frame_h, frame_w))
-        tpl_h, tpl_w = scaled_tpl.shape[:2]
+        base_tpl = self._scale_template_for_frame(template, (frame_h, frame_w))
+        base_h, base_w = base_tpl.shape[:2]
 
         roi_obj = roi if isinstance(roi, ROI) else ROI.from_list(roi)
         rx1, ry1, rx2, ry2 = roi_obj.to_pixels(frame_w, frame_h)
         crop = frame[ry1:ry2, rx1:rx2]
 
-        if crop.shape[0] < tpl_h or crop.shape[1] < tpl_w:
-            return []
-
-        crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        tpl_gray = cv2.cvtColor(scaled_tpl, cv2.COLOR_BGR2GRAY)
-        result = cv2.matchTemplate(crop_gray, tpl_gray, cv2.TM_CCOEFF_NORMED)
-
         min_score = (
             self.config.default_template_threshold if threshold is None else threshold
         )
-        ys, xs = np.where(result >= min_score)
-        if len(xs) == 0:
-            return []
-
-        scores = result[ys, xs]
-        order = np.argsort(-scores)
-        nms_dist = min_distance if min_distance is not None else max(12, min(tpl_w, tpl_h))
         color_limit = (
             self.config.color_check_max_diff if max_color_diff is None else max_color_diff
         )
 
-        kept: list[MatchResult] = []
-        for idx in order:
-            lx = int(xs[idx])
-            ly = int(ys[idx])
-            score = float(scores[idx])
-            mx = rx1 + lx
-            my = ry1 + ly
+        crop_for_match = crop if use_color else cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        scale_list = [float(s) for s in scales] if scales else [1.0]
 
+        # Collect candidate hits across all scales: (score, mx, my, tpl_w, tpl_h, scaled_tpl)
+        candidates: list[tuple[float, int, int, int, int, np.ndarray]] = []
+        for mult in scale_list:
+            if abs(mult - 1.0) < 0.01:
+                scaled_tpl = base_tpl
+            else:
+                tw = max(4, int(round(base_w * mult)))
+                th = max(4, int(round(base_h * mult)))
+                interp = cv2.INTER_AREA if mult < 1.0 else cv2.INTER_CUBIC
+                scaled_tpl = cv2.resize(base_tpl, (tw, th), interpolation=interp)
+
+            tpl_h, tpl_w = scaled_tpl.shape[:2]
+            if crop.shape[0] < tpl_h or crop.shape[1] < tpl_w:
+                continue
+
+            tpl_for_match = (
+                scaled_tpl if use_color else cv2.cvtColor(scaled_tpl, cv2.COLOR_BGR2GRAY)
+            )
+            result = cv2.matchTemplate(crop_for_match, tpl_for_match, cv2.TM_CCOEFF_NORMED)
+            ys, xs = np.where(result >= min_score)
+            if len(xs) == 0:
+                continue
+
+            scores = result[ys, xs]
+            # Limit per-scale peaks before global NMS to keep high-overlap regions fast
+            if len(scores) > 2000:
+                top_idx = np.argpartition(-scores, 2000)[:2000]
+                xs, ys, scores = xs[top_idx], ys[top_idx], scores[top_idx]
+
+            for lx, ly, score in zip(xs, ys, scores):
+                candidates.append(
+                    (float(score), rx1 + int(lx), ry1 + int(ly), tpl_w, tpl_h, scaled_tpl)
+                )
+
+        if not candidates:
+            return []
+
+        candidates.sort(key=lambda c: c[0], reverse=True)
+        nms_dist = (
+            min_distance if min_distance is not None else max(12, min(base_w, base_h))
+        )
+
+        kept: list[MatchResult] = []
+        for score, mx, my, tpl_w, tpl_h, scaled_tpl in candidates:
+            cx = mx + tpl_w // 2
+            cy = my + tpl_h // 2
             if any(
-                abs(mx - m.x) < nms_dist and abs(my - m.y) < nms_dist for m in kept
+                abs(cx - m.center[0]) < nms_dist and abs(cy - m.center[1]) < nms_dist
+                for m in kept
             ):
                 continue
 
@@ -243,8 +278,8 @@ class VisionEngine:
             if len(kept) >= max_matches:
                 break
 
-        # Sort in natural reading order: row by row (binned by half card height), then left to right
-        row_bin = max(20, tpl_h)
+        # Sort in natural reading order: row by row, then left to right
+        row_bin = max(20, base_h)
         kept.sort(key=lambda m: (m.y // row_bin, m.x))
         return kept
 

@@ -69,22 +69,31 @@ after_enter_min_sec: 0.9
 after_enter_max_sec: 1.4
 scene_load_timeout_sec: 4.0
 
-# 5. 生命之泉畫面中的水滴 icon（已裁切去除外部背景，僅保留純亮綠底＋藍色水滴）
+# 5. 生命之泉畫面中的水滴 icon
+#    使用「純水滴核心範本 + 3通道 BGR 多尺度比對 + 藍綠 HSV 校驗」：
+#    可同時相容鏡頭遠近縮放 (0.75x~1.60x)、黃白動態波紋光圈與教學手指遮擋右下角
 water_drop:
-  template: "fountain_of_life/water_drop.png"
   roi: [0.02, 0.08, 0.98, 0.92]
-  threshold: 0.75
-  check_color: true
-  max_color_diff: 40.0
+  threshold: 0.72
+  use_color: true
+  check_color: false
   min_distance: 32
+  verify_drop_hsv: true
+  min_cyan_ratio: 0.15
+  min_lime_ratio: 0.08
+  templates:
+    - template: "fountain_of_life/water_drop_zoomed.png"
+      scales: [0.90, 1.0, 1.12]
+    - template: "fountain_of_life/water_drop.png"
+      scales: [0.75, 0.85, 0.95, 1.0, 1.12, 1.25, 1.35, 1.45, 1.60]
 
-water_drop_initial_timeout_sec: 2.0
+water_drop_initial_timeout_sec: 3.5
 rescan_after_empty_sec: 0.6
 after_drop_click_min_sec: 0.35
 after_drop_click_max_sec: 0.60
 max_drop_clicks: 30
 max_same_spot_clicks: 2
-same_spot_radius_px: 24
+same_spot_radius_px: 30
 
 # 可選：若點擊水滴後彈出獎勵提示遮罩，自動點擊關閉
 dismiss_reward_target:
