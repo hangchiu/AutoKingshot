@@ -122,3 +122,15 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `rebel_raid/rebel_icon.png` | 畫面左上角「叛軍突襲」圖示（已裁切去除外框與下方會變動的紅色倒數計時） | **已內建** |
 | `rebel_raid/btn_quick_challenge.png` | 「快速挑戰」青綠色按鈕（純底裁切＋OCR 備援） | **已內建** |
 | `rebel_raid/btn_claim_reward.png` | 「收下獎勵」亮青色按鈕（純底裁切＋OCR 備援） | **已內建** |
+
+## `wilderness_adventure`（荒野冒險）範本清單
+
+| 檔名 | 說明 | 狀態 / 必要性 |
+| :--- | :--- | :--- |
+| `online_reward/left_arrow.png` | 主城左側的右方展開按鍵（複用） | **已內建** |
+| `online_reward/tab_daily.png` | 側邊欄「日常」分頁（複用） | **已內建** |
+| `rebel_idle_reward/left_arrow_close.png` | 展開後側邊欄收合箭頭 `<`（複用） | **已內建** |
+| `wilderness_adventure/btn_wilderness_adventure.png` | 日常清單中的「荒野冒險」項目 | 選填（預設 OCR 辨識） |
+| `wilderness_adventure/backpack_icon.png` | 荒野冒險畫面右上方的「背包圖示」 | **建議擷取**（執行 `template_helper.py --save wilderness_adventure/backpack_icon.png`；未截圖時會先嘗試 OCR 備援） |
+| `wilderness_adventure/btn_claim.png` | 背包視窗內的「領取」按鈕 | 選填（已優先複用 `rebel_idle_reward/btn_claim_second.png` 並支援精確 OCR 備援） |
+| `wilderness_adventure/btn_return_town.png` | 荒野冒險左上方返回主城按鈕（若與既有青色左箭頭不同可另行擷取） | 選填（已複用 `fountain_of_life/btn_back.png` 與 `auto_decree/btn_back.png`） |

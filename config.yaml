@@ -79,6 +79,7 @@ enabled_tasks:
   - "fountain_of_life"
   - "rebel_idle_reward"
   - "rebel_raid"
+  - "wilderness_adventure"
   # - "example_daily_claim"
 
 assets_dir: "assets"
