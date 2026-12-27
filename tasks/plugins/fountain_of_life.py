@@ -576,6 +576,13 @@ class FountainOfLifeTask(BaseTask):
         return [
             {
                 "type": "template",
+                "template": "fountain_of_life/btn_back.png",
+                "roi": [0.0, 0.0, 0.50, 0.25],
+                "threshold": 0.78,
+                "check_color": True,
+            },
+            {
+                "type": "template",
                 "template": "auto_decree/btn_back.png",
                 "roi": [0.0, 0.0, 0.50, 0.25],
                 "threshold": 0.76,
@@ -601,7 +608,7 @@ class FountainOfLifeTask(BaseTask):
 
     def _return_to_town(self, ctx: TaskContext, cfg: dict[str, Any]) -> bool:
         max_clicks = int(cfg.get("back_max_clicks", 2))
-        wait_timeout = float(cfg.get("back_wait_timeout_sec", 1.5))
+        wait_timeout = float(cfg.get("back_wait_timeout_sec", 2.0))
         clicked_any = False
 
         for step in range(1, max_clicks + 1):

@@ -50,6 +50,7 @@ class VisionEngine:
         self.config = config
         self.reference_width, self.reference_height = reference_size
         self._template_cache: dict[Path, np.ndarray] = {}
+        self._mask_cache: dict[Path, np.ndarray | None] = {}
         self._ocr_engine: Any = None
         self._ocr_initialized = False
         self._custom_ocr_backend = ocr_backend
@@ -66,21 +67,41 @@ class VisionEngine:
     def has_template(self, template_rel_path: str | Path) -> bool:
         return self.resolve_asset_path(template_rel_path).is_file()
 
-    def load_template(self, template_rel_path: str | Path) -> np.ndarray | None:
+    def load_template_with_mask(
+        self, template_rel_path: str | Path
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        """Load template as BGR plus an optional binary mask (255=opaque, 0=transparent) for BGRA PNGs."""
         path = self.resolve_asset_path(template_rel_path)
         if path in self._template_cache:
-            return self._template_cache[path]
+            return self._template_cache[path], self._mask_cache.get(path)
         if not path.is_file():
-            return None
+            return None, None
 
         # Use numpy.fromfile + cv2.imdecode to handle non-ASCII Windows paths cleanly
         raw_bytes = np.fromfile(str(path), dtype=np.uint8)
-        image = cv2.imdecode(raw_bytes, cv2.IMREAD_COLOR)
+        image = cv2.imdecode(raw_bytes, cv2.IMREAD_UNCHANGED)
         if image is None:
             logger.warning("無法讀取範本圖片: %s", path)
-            return None
-        self._template_cache[path] = image
-        return image
+            return None, None
+
+        mask: np.ndarray | None = None
+        if image.ndim == 2:
+            bgr = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        elif image.shape[2] == 4:
+            bgr = image[:, :, :3].copy()
+            alpha = image[:, :, 3]
+            if np.any(alpha < 128):
+                mask = np.where(alpha >= 128, 255, 0).astype(np.uint8)
+        else:
+            bgr = image[:, :, :3].copy()
+
+        self._template_cache[path] = bgr
+        self._mask_cache[path] = mask
+        return bgr, mask
+
+    def load_template(self, template_rel_path: str | Path) -> np.ndarray | None:
+        bgr, _ = self.load_template_with_mask(template_rel_path)
+        return bgr
 
     def _scale_template_for_frame(
         self, template: np.ndarray, frame_shape: tuple[int, int]
@@ -96,6 +117,14 @@ class VisionEngine:
         interp = cv2.INTER_AREA if scale_x < 1.0 else cv2.INTER_CUBIC
         return cv2.resize(template, (new_w, new_h), interpolation=interp)
 
+    @staticmethod
+    def _scale_mask_for_size(mask: np.ndarray, target_size: tuple[int, int]) -> np.ndarray:
+        target_w, target_h = target_size
+        if mask.shape[1] == target_w and mask.shape[0] == target_h:
+            return mask
+        resized = cv2.resize(mask, (target_w, target_h), interpolation=cv2.INTER_NEAREST)
+        return np.where(resized >= 128, 255, 0).astype(np.uint8)
+
     # ------------------------------------------------------------------
     # Template Matching
     # ------------------------------------------------------------------
@@ -108,14 +137,22 @@ class VisionEngine:
         check_color: bool = False,
         max_color_diff: float | None = None,
     ) -> MatchResult | None:
-        """Find the best match of a template image inside `frame` (optionally within `roi`)."""
-        template = self.load_template(template_path)
+        """Find the best match of a template image inside `frame` (optionally within `roi`).
+
+        If the template PNG contains transparent pixels (alpha < 128), masked BGR
+        matching is used automatically so dynamic backgrounds behind floating UI
+        icons do not affect match confidence or color checks.
+        """
+        template, mask = self.load_template_with_mask(template_path)
         if template is None:
             return None
 
         frame_h, frame_w = frame.shape[:2]
         scaled_tpl = self._scale_template_for_frame(template, (frame_h, frame_w))
         tpl_h, tpl_w = scaled_tpl.shape[:2]
+        scaled_mask = (
+            self._scale_mask_for_size(mask, (tpl_w, tpl_h)) if mask is not None else None
+        )
 
         roi_obj = roi if isinstance(roi, ROI) else ROI.from_list(roi)
         rx1, ry1, rx2, ry2 = roi_obj.to_pixels(frame_w, frame_h)
@@ -124,9 +161,17 @@ class VisionEngine:
         if crop.shape[0] < tpl_h or crop.shape[1] < tpl_w:
             return None
 
-        crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        tpl_gray = cv2.cvtColor(scaled_tpl, cv2.COLOR_BGR2GRAY)
-        result = cv2.matchTemplate(crop_gray, tpl_gray, cv2.TM_CCOEFF_NORMED)
+        if scaled_mask is not None:
+            mask3 = cv2.merge([scaled_mask, scaled_mask, scaled_mask])
+            result = cv2.matchTemplate(
+                crop, scaled_tpl, cv2.TM_CCOEFF_NORMED, mask=mask3
+            )
+            # Zero-variance patches can yield NaN/Inf in masked CCOEFF_NORMED
+            result = np.where(np.isfinite(result), result, 0.0)
+        else:
+            crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            tpl_gray = cv2.cvtColor(scaled_tpl, cv2.COLOR_BGR2GRAY)
+            result = cv2.matchTemplate(crop_gray, tpl_gray, cv2.TM_CCOEFF_NORMED)
         _, max_val, _, max_loc = cv2.minMaxLoc(result)
 
         min_score = (
@@ -140,7 +185,9 @@ class VisionEngine:
 
         if check_color:
             matched_patch = frame[my : my + tpl_h, mx : mx + tpl_w]
-            color_diff = self.mean_color_difference(matched_patch, scaled_tpl)
+            color_diff = self.mean_color_difference(
+                matched_patch, scaled_tpl, mask=scaled_mask
+            )
             limit = (
                 self.config.color_check_max_diff
                 if max_color_diff is None
@@ -148,7 +195,7 @@ class VisionEngine:
             )
             if color_diff > limit:
                 logger.debug(
-                    "範本 %s 灰階分數 %.3f 通過，但色差 %.1f > %.1f（可能為灰階/冷卻狀態）",
+                    "範本 %s 分數 %.3f 通過，但色差 %.1f > %.1f（可能為灰階/冷卻狀態）",
                     template_path,
                     max_val,
                     color_diff,
@@ -284,11 +331,23 @@ class VisionEngine:
         return kept
 
     @staticmethod
-    def mean_color_difference(img_a: np.ndarray, img_b: np.ndarray) -> float:
+    def mean_color_difference(
+        img_a: np.ndarray,
+        img_b: np.ndarray,
+        mask: np.ndarray | None = None,
+    ) -> float:
         """Compute mean per-channel RGB/BGR difference between two equal-size patches."""
         if img_a.shape != img_b.shape:
             img_b = cv2.resize(img_b, (img_a.shape[1], img_a.shape[0]))
         diff = np.abs(img_a.astype(np.float32) - img_b.astype(np.float32))
+        if mask is not None:
+            if mask.shape[:2] != img_a.shape[:2]:
+                mask = cv2.resize(
+                    mask, (img_a.shape[1], img_a.shape[0]), interpolation=cv2.INTER_NEAREST
+                )
+            fg = mask >= 128
+            if np.any(fg):
+                return float(np.mean(diff[fg]))
         return float(np.mean(diff))
 
     # ------------------------------------------------------------------

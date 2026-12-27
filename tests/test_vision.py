@@ -161,3 +161,37 @@ def test_find_all_templates_multiscale_color(tmp_path: Path) -> None:
     assert abs(matches[1].center[0] - 321) <= 3 and abs(matches[1].center[1] - 541) <= 3
 
 
+def test_find_template_alpha_mask_ignores_background(tmp_path: Path) -> None:
+    # Build a BGRA template: cyan diamond on transparent background
+    bgra = np.zeros((40, 40, 4), dtype=np.uint8)
+    pts = np.array([[20, 4], [36, 20], [20, 36], [4, 20]], dtype=np.int32)
+    cv2.fillConvexPoly(bgra, pts, (220, 235, 160, 255))
+    cv2.polylines(bgra, [pts], True, (25, 25, 25, 255), 2)
+    cv2.imwrite(str(tmp_path / "masked_arrow.png"), bgra)
+
+    vision = VisionEngine(assets_dir=tmp_path, config=VisionConfig(enable_ocr=False))
+
+    # Flat uniform background with NO icon must not trigger NaN/Inf false positive
+    flat_frame = np.full((1080, 608, 3), 180, dtype=np.uint8)
+    assert vision.find_template(flat_frame, "masked_arrow.png", threshold=0.80, check_color=True) is None
+
+    # Composite the opaque diamond over bright green grass + red/gray stripes
+    frame = np.full((1080, 608, 3), (82, 176, 135), dtype=np.uint8)
+    frame[10:80, 10:120] = (150, 150, 160)
+    alpha_fg = bgra[:, :, 3] >= 128
+    patch = frame[24:64, 18:58]
+    patch[alpha_fg] = bgra[:, :, :3][alpha_fg]
+
+    match = vision.find_template(
+        frame,
+        "masked_arrow.png",
+        roi=[0.0, 0.0, 0.50, 0.25],
+        threshold=0.90,
+        check_color=True,
+    )
+    assert match is not None
+    assert match.x == 18 and match.y == 24
+    assert match.confidence >= 0.99
+
+
+

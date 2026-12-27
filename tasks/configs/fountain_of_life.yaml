@@ -101,11 +101,16 @@ dismiss_reward_target:
   ocr_text: ["點擊空白處", "點擊任意處", "點擊螢幕", "点击空白处", "点击任意处"]
   roi: [0.10, 0.65, 0.90, 0.98]
 
-# 6. 點擊左上角左箭頭回到主城鎮畫面（複用已內建範本）
+# 6. 點擊左上角左箭頭回到主城鎮畫面（優先使用生命之泉專屬去背透明遮罩範本，不受背後 3D 場景影響）
 return_to_town: true
 back_max_clicks: 2
-back_wait_timeout_sec: 1.5
+back_wait_timeout_sec: 2.0
 back_buttons:
+  - type: "template"
+    template: "fountain_of_life/btn_back.png"
+    roi: [0.0, 0.0, 0.50, 0.25]
+    threshold: 0.78
+    check_color: true
   - type: "template"
     template: "auto_decree/btn_back.png"
     roi: [0.0, 0.0, 0.50, 0.25]

@@ -95,7 +95,7 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | `fountain_of_life/fountain_title.png` | 「日常」清單中的「生命之泉」標題文字（亦支援 OCR 備援） | **已內建** |
 | `fountain_of_life/water_drop.png` | 生命之泉水滴核心範本（純水滴，支援多尺度 BGR 比對） | **已內建** |
 | `fountain_of_life/water_drop_zoomed.png` | 生命之泉拉近鏡頭／含波紋引導狀態的水滴核心範本 | **已內建** |
-| `auto_decree/btn_back.png` | 左上角左箭頭返回主城（複用） | **已內建** |
+| `fountain_of_life/btn_back.png` | 生命之泉左上角去背透明遮罩左箭頭（不受背後 3D 場景影響，返回主城） | **已內建** |
 
 ## `rebel_idle_reward`（討伐叛軍掛機收益）範本清單
 

@@ -284,8 +284,12 @@ def test_fountain_of_life_zoomed_rippled_and_finger_occluded_drops() -> None:
     tpl_zoomed = cv2.imread(
         str(PROJECT_ROOT / "assets/fountain_of_life/water_drop_zoomed.png")
     )
-    tpl_back = cv2.imread(str(PROJECT_ROOT / "assets/auto_decree/btn_back.png"))
+    tpl_back = cv2.imread(
+        str(PROJECT_ROOT / "assets/fountain_of_life/btn_back.png"),
+        cv2.IMREAD_UNCHANGED,
+    )
     assert tpl_drop is not None and tpl_zoomed is not None and tpl_back is not None
+    assert tpl_back.shape[2] == 4
 
     # Build 3 distinct drops on a grass-like canvas with blue & green decoys:
     # 0: 1.0x normal bubble
@@ -326,11 +330,16 @@ def test_fountain_of_life_zoomed_rippled_and_finger_occluded_drops() -> None:
         frame = np.full((1080, 608, 3), (82, 176, 135), dtype=np.uint8)
         if state["screen"] != "fountain":
             return frame
+        # Bright stone/grass pattern behind top-left back arrow to verify alpha-masked matching
+        frame[0:90, 0:90] = (145, 140, 155)
+        frame[45:90, 45:90] = (45, 145, 70)
         # Grass decoys that must NOT be clicked
         cv2.circle(frame, (490, 700), 22, (230, 180, 40), -1)
         cv2.rectangle(frame, (440, 240), (500, 300), (60, 250, 80), -1)
         bh, bw = tpl_back.shape[:2]
-        frame[back_pos[1] : back_pos[1] + bh, back_pos[0] : back_pos[0] + bw] = tpl_back
+        roi_patch = frame[back_pos[1] : back_pos[1] + bh, back_pos[0] : back_pos[0] + bw]
+        fg = tpl_back[:, :, 3] >= 128
+        roi_patch[fg] = tpl_back[:, :, :3][fg]
         for _, (dx, dy), img in active:
             ih, iw = img.shape[:2]
             frame[dy : dy + ih, dx : dx + iw] = img
