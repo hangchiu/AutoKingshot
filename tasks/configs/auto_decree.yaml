@@ -6,14 +6,17 @@ task_name: "auto_decree"
 kind: "plugin"
 description: "點擊天秤 -> 檢查立即生產/加速建造/效率工作是否冷卻 -> 發佈 -> 提示無閒置法令"
 
-# 1. 主城畫面上的「天秤圖示」
+# 1. 主城畫面右下角的「天秤圖示」（已裁切去除右上紅點與外圍主城背景，支援多尺度微調抗視窗縮放）
 scales_icon:
-  type: "auto"  # 有圖片就先用範本比對，沒有或沒對到則退回 OCR
+  type: "template"
   template: "auto_decree/scales_icon.png"
-  ocr_text: ["法令"]
-  # 可用 `python tools/template_helper.py` 框出實際位置後填入 roi 加速辨識
-  roi: [0.0, 0.0, 1.0, 1.0]
-  threshold: 0.80
+  # 鎖定主城右下角區域，避免全螢幕掃描干擾與誤判
+  roi: [0.50, 0.50, 1.0, 1.0]
+  threshold: 0.76
+  check_color: true
+  max_color_diff: 35.0
+  # 原尺度 1.0 優先，若因視窗縮放或 DPI 差異未命中則自動回退至鄰近尺度
+  scales: [1.0, 0.96, 1.04, 0.92, 1.08]
 
 # 2. 用來確認「已成功進入天秤選擇視窗」的標記
 decree_window_marker:

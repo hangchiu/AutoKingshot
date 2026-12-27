@@ -194,4 +194,47 @@ def test_find_template_alpha_mask_ignores_background(tmp_path: Path) -> None:
     assert match.confidence >= 0.99
 
 
+def test_template_match_multiscale_fallback_and_miss_diagnostics(tmp_path: Path) -> None:
+    icon = _make_distinct_icon((48, 48))
+    _save_png(tmp_path / "scales_test.png", icon)
+
+    # Embed a 1.08x slightly larger icon on a 608x1080 frame (simulating DPI / window aspect drift)
+    larger_icon = cv2.resize(icon, (52, 52), interpolation=cv2.INTER_CUBIC)
+    frame = np.full((1080, 608, 3), 25, dtype=np.uint8)
+    frame[820:872, 510:562] = larger_icon
+
+    vision = VisionEngine(
+        assets_dir=tmp_path,
+        config=VisionConfig(enable_ocr=False),
+        reference_size=(608, 1080),
+    )
+
+    # Single-scale 1.0 fails at strict 0.90 threshold and records miss diagnostics
+    miss_match = vision.find_template(
+        frame,
+        "scales_test.png",
+        roi=ROI(0.5, 0.5, 1.0, 1.0),
+        threshold=0.90,
+        check_color=True,
+    )
+    assert miss_match is None
+    assert vision.last_template_miss is not None
+    assert vision.last_template_miss["reason"] in ("below_threshold", "color_diff")
+    assert "best_score" in vision.last_template_miss
+
+    # Multi-scale fallback matches cleanly at ~1.08x and clears last_template_miss
+    hit = vision.find_template(
+        frame,
+        "scales_test.png",
+        roi=ROI(0.5, 0.5, 1.0, 1.0),
+        threshold=0.90,
+        check_color=True,
+        scales=[1.0, 0.96, 1.04, 0.92, 1.08],
+    )
+    assert hit is not None
+    assert hit.confidence >= 0.90
+    assert abs(hit.center[0] - 536) <= 4
+    assert abs(hit.center[1] - 846) <= 4
+    assert vision.last_template_miss is None
+
 

@@ -54,6 +54,7 @@ class VisionEngine:
         self._ocr_engine: Any = None
         self._ocr_initialized = False
         self._custom_ocr_backend = ocr_backend
+        self.last_template_miss: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------
     # Template loading & scaling
@@ -136,82 +137,176 @@ class VisionEngine:
         threshold: float | None = None,
         check_color: bool = False,
         max_color_diff: float | None = None,
+        scales: list[float] | tuple[float, ...] | None = None,
     ) -> MatchResult | None:
         """Find the best match of a template image inside `frame` (optionally within `roi`).
 
         If the template PNG contains transparent pixels (alpha < 128), masked BGR
         matching is used automatically so dynamic backgrounds behind floating UI
         icons do not affect match confidence or color checks.
+
+        When `scales` is provided (e.g. `[0.92, 0.96, 1.0, 1.04, 1.08]`), scale `1.0` is
+        evaluated first for zero overhead on exact-size frames; if it misses, the remaining
+        scale factors are evaluated and the highest-scoring valid match is returned.
         """
         template, mask = self.load_template_with_mask(template_path)
         if template is None:
+            self.last_template_miss = {
+                "template": str(template_path),
+                "reason": "missing_file",
+            }
             return None
 
         frame_h, frame_w = frame.shape[:2]
         scaled_tpl = self._scale_template_for_frame(template, (frame_h, frame_w))
-        tpl_h, tpl_w = scaled_tpl.shape[:2]
-        scaled_mask = (
-            self._scale_mask_for_size(mask, (tpl_w, tpl_h)) if mask is not None else None
+        base_h, base_w = scaled_tpl.shape[:2]
+        base_mask = (
+            self._scale_mask_for_size(mask, (base_w, base_h)) if mask is not None else None
         )
 
         roi_obj = roi if isinstance(roi, ROI) else ROI.from_list(roi)
         rx1, ry1, rx2, ry2 = roi_obj.to_pixels(frame_w, frame_h)
         crop = frame[ry1:ry2, rx1:rx2]
 
-        if crop.shape[0] < tpl_h or crop.shape[1] < tpl_w:
-            return None
-
-        if scaled_mask is not None:
-            mask3 = cv2.merge([scaled_mask, scaled_mask, scaled_mask])
-            result = cv2.matchTemplate(
-                crop, scaled_tpl, cv2.TM_CCOEFF_NORMED, mask=mask3
-            )
-            # Zero-variance patches can yield NaN/Inf in masked CCOEFF_NORMED
-            result = np.where(np.isfinite(result), result, 0.0)
-        else:
-            crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-            tpl_gray = cv2.cvtColor(scaled_tpl, cv2.COLOR_BGR2GRAY)
-            result = cv2.matchTemplate(crop_gray, tpl_gray, cv2.TM_CCOEFF_NORMED)
-        _, max_val, _, max_loc = cv2.minMaxLoc(result)
-
         min_score = (
             self.config.default_template_threshold if threshold is None else threshold
         )
-        if max_val < min_score:
-            return None
-
-        mx = rx1 + int(max_loc[0])
-        my = ry1 + int(max_loc[1])
-
-        if check_color:
-            matched_patch = frame[my : my + tpl_h, mx : mx + tpl_w]
-            color_diff = self.mean_color_difference(
-                matched_patch, scaled_tpl, mask=scaled_mask
-            )
-            limit = (
-                self.config.color_check_max_diff
-                if max_color_diff is None
-                else max_color_diff
-            )
-            if color_diff > limit:
-                logger.debug(
-                    "範本 %s 分數 %.3f 通過，但色差 %.1f > %.1f（可能為灰階/冷卻狀態）",
-                    template_path,
-                    max_val,
-                    color_diff,
-                    limit,
-                )
-                return None
-
-        return MatchResult(
-            x=mx,
-            y=my,
-            width=tpl_w,
-            height=tpl_h,
-            confidence=float(max_val),
-            label=str(template_path),
-            method="template",
+        color_limit = (
+            self.config.color_check_max_diff
+            if max_color_diff is None
+            else max_color_diff
         )
+
+        # Always try 1.0 first when present so normal exact-size frames incur no extra cost
+        ordered_scales: list[float] = []
+        if scales:
+            if any(abs(float(s) - 1.0) < 1e-6 for s in scales):
+                ordered_scales.append(1.0)
+            for s in scales:
+                fs = float(s)
+                if fs > 0 and all(abs(fs - prev) >= 1e-6 for prev in ordered_scales):
+                    ordered_scales.append(fs)
+        if not ordered_scales:
+            ordered_scales = [1.0]
+
+        crop_gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if base_mask is None else None
+
+        best_match: MatchResult | None = None
+        best_miss_score = -1.0
+        best_miss_info: dict[str, Any] | None = None
+
+        for idx, factor in enumerate(ordered_scales):
+            if abs(factor - 1.0) < 1e-6:
+                cand_tpl = scaled_tpl
+                cand_mask = base_mask
+            else:
+                tw = max(1, int(round(base_w * factor)))
+                th = max(1, int(round(base_h * factor)))
+                interp = cv2.INTER_AREA if factor < 1.0 else cv2.INTER_CUBIC
+                cand_tpl = cv2.resize(scaled_tpl, (tw, th), interpolation=interp)
+                cand_mask = (
+                    self._scale_mask_for_size(base_mask, (tw, th))
+                    if base_mask is not None
+                    else None
+                )
+
+            tpl_h, tpl_w = cand_tpl.shape[:2]
+            if crop.shape[0] < tpl_h or crop.shape[1] < tpl_w:
+                continue
+
+            if cand_mask is not None:
+                mask3 = cv2.merge([cand_mask, cand_mask, cand_mask])
+                result = cv2.matchTemplate(
+                    crop, cand_tpl, cv2.TM_CCOEFF_NORMED, mask=mask3
+                )
+                # Zero-variance patches can yield NaN/Inf in masked CCOEFF_NORMED
+                result = np.where(np.isfinite(result), result, 0.0)
+            else:
+                assert crop_gray is not None
+                tpl_gray = cv2.cvtColor(cand_tpl, cv2.COLOR_BGR2GRAY)
+                result = cv2.matchTemplate(crop_gray, tpl_gray, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(result)
+
+            mx = rx1 + int(max_loc[0])
+            my = ry1 + int(max_loc[1])
+            score = float(max_val)
+
+            if score < min_score:
+                if score > best_miss_score:
+                    best_miss_score = score
+                    best_miss_info = {
+                        "template": str(template_path),
+                        "reason": "below_threshold",
+                        "best_score": score,
+                        "threshold": float(min_score),
+                        "scale": factor,
+                        "pos": (mx + tpl_w // 2, my + tpl_h // 2),
+                    }
+                continue
+
+            if check_color:
+                matched_patch = frame[my : my + tpl_h, mx : mx + tpl_w]
+                color_diff = self.mean_color_difference(
+                    matched_patch, cand_tpl, mask=cand_mask
+                )
+                if color_diff > color_limit:
+                    logger.debug(
+                        "範本 %s (scale=%.2f) 分數 %.3f 通過，但色差 %.1f > %.1f（可能為灰階/冷卻狀態）",
+                        template_path,
+                        factor,
+                        score,
+                        color_diff,
+                        color_limit,
+                    )
+                    if score > best_miss_score:
+                        best_miss_score = score
+                        best_miss_info = {
+                            "template": str(template_path),
+                            "reason": "color_diff",
+                            "best_score": score,
+                            "threshold": float(min_score),
+                            "scale": factor,
+                            "pos": (mx + tpl_w // 2, my + tpl_h // 2),
+                            "color_diff": color_diff,
+                            "color_limit": float(color_limit),
+                        }
+                    continue
+
+            candidate = MatchResult(
+                x=mx,
+                y=my,
+                width=tpl_w,
+                height=tpl_h,
+                confidence=score,
+                label=str(template_path),
+                method="template",
+            )
+            # Fast-path: return immediately when primary 1.0 scale matches
+            if idx == 0 and abs(factor - 1.0) < 1e-6:
+                self.last_template_miss = None
+                return candidate
+            if best_match is None or candidate.confidence > best_match.confidence:
+                best_match = candidate
+
+        if best_match is not None:
+            self.last_template_miss = None
+            return best_match
+
+        self.last_template_miss = best_miss_info or {
+            "template": str(template_path),
+            "reason": "crop_too_small",
+        }
+        if best_miss_info is not None:
+            logger.debug(
+                "範本 %s 比對失敗 (%s): best_score=%.3f, threshold=%.2f, scale=%.2f, pos=%s",
+                template_path,
+                best_miss_info["reason"],
+                best_miss_info["best_score"],
+                best_miss_info["threshold"],
+                best_miss_info["scale"],
+                best_miss_info["pos"],
+            )
+        return None
 
     def find_all_templates(
         self,

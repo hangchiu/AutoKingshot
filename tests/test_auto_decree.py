@@ -586,3 +586,62 @@ def test_auto_decree_ignores_rule_description_cooldown_time_text(tmp_path: Path)
     assert report.success is True
     assert game.published_history == ["efficient_work"]
     assert report.details["published"] == ["效率工作"]
+
+
+def test_auto_decree_matches_real_scales_icon_bottom_right_with_scale_drift(
+    tmp_path: Path,
+) -> None:
+    """Built-in cropped scales_icon.png matches in bottom-right ROI even with varied bg and slight scale drift."""
+    real_scales = cv2.imread(
+        str(Path(__file__).resolve().parent.parent / "assets/auto_decree/scales_icon.png")
+    )
+    assert real_scales is not None
+
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": True,
+            "efficient_work": False,
+        },
+    )
+    _save_png(tmp_path / "auto_decree/scales_icon.png", real_scales)
+
+    # Render a slightly scaled (1.06x) real scales icon in the bottom-right corner on a bright snowy bg
+    scaled_w = int(round(real_scales.shape[1] * 1.06))
+    scaled_h = int(round(real_scales.shape[0] * 1.06))
+    drifted_scales = cv2.resize(real_scales, (scaled_w, scaled_h), interpolation=cv2.INTER_CUBIC)
+    scales_pos = (528, 825)
+    game.tpl_scales = drifted_scales
+    game.scales_pos = scales_pos
+
+    orig_render = game.render
+
+    def render_snowy_city() -> np.ndarray:
+        if game.screen == "city":
+            frame = np.full((1080, 608, 3), (235, 230, 220), dtype=np.uint8)
+            x, y = game.scales_pos
+            h, w = game.tpl_scales.shape[:2]
+            frame[y : y + h, x : x + w] = game.tpl_scales
+            return frame
+        return orig_render()
+
+    game.render = render_snowy_city  # type: ignore[method-assign]
+
+    ctx, _, _ = _build_ctx(tmp_path, game)
+    ctx.task_config["scales_icon"] = {
+        "type": "template",
+        "template": "auto_decree/scales_icon.png",
+        "roi": [0.50, 0.50, 1.0, 1.0],
+        "threshold": 0.76,
+        "check_color": True,
+        "max_color_diff": 35.0,
+        "scales": [1.0, 0.96, 1.04, 0.92, 1.08],
+    }
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == ["efficient_work"]
+    assert report.details["published"] == ["效率工作"]
+

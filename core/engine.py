@@ -100,6 +100,7 @@ class TaskContext:
             threshold=spec.get("threshold"),
             check_color=bool(spec.get("check_color", False)),
             max_color_diff=spec.get("max_color_diff"),
+            scales=spec.get("scales"),
         )
 
     def _match_ocr_spec(

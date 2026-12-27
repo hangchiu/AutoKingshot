@@ -10,7 +10,7 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 
 | 檔名 | 說明 | 必要性 |
 | :--- | :--- | :--- |
-| `auto_decree/scales_icon.png` | 主城畫面上的「天秤」圖示 | **必填**（OCR 不易辨識純圖示） |
+| `auto_decree/scales_icon.png` | 主城右下角「天秤」圖示（已去右上紅點與外圍背景） | **已內建** |
 | `auto_decree/btn_publish.png` | 法令詳情中的「頒布／發佈」按鈕（已去下方消耗數字） | **已內建**（亦支援 OCR 找「頒布／發佈」） |
 | `auto_decree/decree_urgent_production.png` | 「立即生產」法令項目圖示/標題 | 選填（未截圖時會自動用 OCR 找「立即生產」） |
 | `auto_decree/decree_accelerate_construction.png` | 「加速建造」法令項目圖示/標題 | 選填（未截圖時會自動用 OCR 找「加速建造」） |

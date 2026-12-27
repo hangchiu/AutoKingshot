@@ -223,10 +223,13 @@ class AutoDecreeTask(BaseTask):
         scales_spec = cfg.get(
             "scales_icon",
             {
-                "type": "auto",
+                "type": "template",
                 "template": "auto_decree/scales_icon.png",
-                "ocr_text": ["法令"],
-                "threshold": 0.80,
+                "roi": [0.50, 0.50, 1.0, 1.0],
+                "threshold": 0.76,
+                "check_color": True,
+                "max_color_diff": 35.0,
+                "scales": [1.0, 0.96, 1.04, 0.92, 1.08],
             },
         )
         open_timeout = float(cfg.get("window_open_timeout_sec", 5.0))
@@ -235,11 +238,33 @@ class AutoDecreeTask(BaseTask):
         for attempt in range(1, retry_count + 1):
             match, frame = ctx.wait_for_target(scales_spec, timeout_sec=3.0)
             if match is None:
-                logger.warning(
-                    "[auto_decree] 第 %d/%d 次搜尋天秤圖示未找到。",
-                    attempt,
-                    retry_count,
-                )
+                miss = getattr(ctx.vision, "last_template_miss", None)
+                if miss and "best_score" in miss:
+                    extra = (
+                        f", color_diff={miss['color_diff']:.1f}/{miss['color_limit']:.1f}"
+                        if "color_diff" in miss
+                        else ""
+                    )
+                    logger.warning(
+                        "[auto_decree] 第 %d/%d 次搜尋天秤圖示未找到（reason=%s, best_score=%.3f, threshold=%.2f, scale=%.2f, pos=%s%s）。",
+                        attempt,
+                        retry_count,
+                        miss.get("reason"),
+                        miss["best_score"],
+                        miss["threshold"],
+                        miss["scale"],
+                        miss["pos"],
+                        extra,
+                    )
+                else:
+                    logger.warning(
+                        "[auto_decree] 第 %d/%d 次搜尋天秤圖示未找到（%s）。",
+                        attempt,
+                        retry_count,
+                        miss.get("reason", "unknown") if miss else "unknown",
+                    )
+                if ctx.debug_save:
+                    ctx.vision.save_debug_frame(frame, f"auto_decree_scales_miss_{attempt}")
                 continue
 
             logger.info(
