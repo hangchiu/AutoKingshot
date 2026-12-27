@@ -645,3 +645,219 @@ def test_auto_decree_matches_real_scales_icon_bottom_right_with_scale_drift(
     assert game.published_history == ["efficient_work"]
     assert report.details["published"] == ["效率工作"]
 
+
+def test_auto_decree_stays_on_detail_after_publish_returns_to_list_and_completes_all(
+    tmp_path: Path,
+) -> None:
+    """If publishing a decree keeps the game on the detail screen, back out to the list to finish remaining decrees before exiting to town."""
+    assets_root = Path(__file__).resolve().parent.parent / "assets/auto_decree"
+    real_cd_detail = cv2.imread(str(assets_root / "cooldown_detail.png"))
+    real_detail_back = cv2.imread(str(assets_root / "btn_detail_back.png"))
+    assert real_cd_detail is not None
+    assert real_detail_back is not None
+
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": False,
+            "accelerate_construction": True,
+            "efficient_work": False,
+        },
+    )
+    _save_png(tmp_path / "auto_decree/cooldown_detail.png", real_cd_detail)
+    _save_png(tmp_path / "auto_decree/btn_detail_back.png", real_detail_back)
+
+    detail_back_pos = (14, 22)
+    orig_render = game.render
+    orig_click = game.handle_click
+
+    def render_full_detail() -> np.ndarray:
+        if game.screen == "decree_detail" and game.selected_decree is not None:
+            frame = np.full((1080, 608, 3), 35, dtype=np.uint8)
+            bx, by = detail_back_pos
+            bh, bw = real_detail_back.shape[:2]
+            frame[by : by + bh, bx : bx + bw] = real_detail_back
+            if game.cooldowns.get(game.selected_decree, False):
+                ch, cw = real_cd_detail.shape[:2]
+                frame[780 : 780 + ch, 260 : 260 + cw] = real_cd_detail
+            else:
+                px, py = game.publish_pos
+                ph, pw = game.tpl_publish.shape[:2]
+                frame[py : py + ph, px : px + pw] = game.tpl_publish
+            return frame
+        return orig_render()
+
+    def handle_click_stay_on_detail(x: int, y: int) -> None:
+        if game.screen == "decree_detail" and game.selected_decree is not None:
+            if game._hit(x, y, game.publish_pos, game.tpl_publish.shape[:2]):
+                if not game.cooldowns.get(game.selected_decree, False):
+                    game.cooldowns[game.selected_decree] = True
+                    game.published_history.append(game.selected_decree)
+                    # Stay on detail screen (do NOT auto-return to decree_list)
+                return
+            bx, by = detail_back_pos
+            bh, bw = real_detail_back.shape[:2]
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                game.screen = "decree_list"
+                game.selected_decree = None
+                return
+        orig_click(x, y)
+
+    game.render = render_full_detail  # type: ignore[method-assign]
+    game.handle_click = handle_click_stay_on_detail  # type: ignore[method-assign]
+
+    ctx, _, _ = _build_ctx(tmp_path, game)
+    ctx.task_config["return_to_list_timeout_sec"] = 0.05
+    ctx.task_config["decree_locate_timeout_sec"] = 0.05
+    ctx.task_config["detail_back_buttons"] = [
+        {
+            "type": "template",
+            "template": "auto_decree/btn_detail_back.png",
+            "roi": [0.0, 0.0, 0.50, 0.25],
+            "threshold": 0.76,
+            "check_color": True,
+        }
+    ]
+    ctx.task_config["close_after_done"] = True
+    ctx.task_config["close_wait_timeout_sec"] = 0.2
+    ctx.task_config["close_buttons"] = [
+        {
+            "type": "template",
+            "template": "auto_decree/btn_back.png",
+            "roi": [0.0, 0.0, 0.50, 0.25],
+            "threshold": 0.76,
+            "check_color": True,
+        }
+    ]
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is True
+    assert game.published_history == ["urgent_production", "efficient_work"]
+    assert report.details["all_decrees_completed"] is True
+    assert report.details["returned_to_town"] is True
+    assert game.screen == "city"
+
+
+def test_auto_decree_does_not_return_to_town_if_any_decree_unchecked(
+    tmp_path: Path,
+) -> None:
+    """Do NOT click top-left back arrow to exit to town if any of the 3 target decrees could not be evaluated/executed."""
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": True,
+            "accelerate_construction": False,
+            "efficient_work": False,
+        },
+    )
+    orig_render = game.render
+
+    def render_missing_accelerate() -> np.ndarray:
+        frame = orig_render()
+        if game.screen == "decree_list":
+            # Hide accelerate_construction card so it cannot be located/evaluated
+            dx, dy = game.decree_positions["accelerate_construction"]
+            bh, bw = game.tpl_decrees["accelerate_construction"].shape[:2]
+            frame[dy : dy + bh, dx : dx + bw] = 28
+        return frame
+
+    game.render = render_missing_accelerate  # type: ignore[method-assign]
+
+    ctx, _, _ = _build_ctx(tmp_path, game)
+    ctx.task_config["decrees"][1]["detect"]["threshold"] = 0.95
+    ctx.task_config["decree_list_max_passes"] = 2
+    ctx.task_config["decree_locate_timeout_sec"] = 0.05
+    ctx.task_config["return_to_list_timeout_sec"] = 0.05
+    ctx.task_config["require_all_decrees_before_close"] = True
+    ctx.task_config["close_after_done"] = True
+    ctx.task_config["close_wait_timeout_sec"] = 0.2
+    ctx.task_config["close_buttons"] = [
+        {
+            "type": "template",
+            "template": "auto_decree/btn_back.png",
+            "roi": [0.0, 0.0, 0.50, 0.25],
+            "threshold": 0.76,
+            "check_color": True,
+        }
+    ]
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert report.success is False
+    assert game.published_history == ["efficient_work"]
+    assert report.details["not_found"] == ["加速建造"]
+    assert report.details["all_decrees_completed"] is False
+    assert report.details["returned_to_town"] is False
+    # Must remain on decree_list and NOT exit back to city!
+    assert game.screen == "decree_list"
+
+
+def test_auto_decree_dismiss_detail_never_exits_to_town_when_already_on_list(
+    tmp_path: Path,
+) -> None:
+    """If clicking a decree card drops/lags and stays on decree_list, dismiss_detail must NOT click back arrow to town; retry pass completes all 3 then exits."""
+    game = SimulatedKingshotGame(
+        assets_dir=tmp_path,
+        initial_cooldowns={
+            "urgent_production": False,
+            "accelerate_construction": True,
+            "efficient_work": False,
+        },
+    )
+    dropped_once = {"done": False}
+    orig_click = game.handle_click
+
+    def handle_click_drop_first_urgent(x: int, y: int) -> None:
+        if (
+            game.screen == "decree_list"
+            and not dropped_once["done"]
+            and game._hit(
+                x,
+                y,
+                game.decree_positions["urgent_production"],
+                game.tpl_decrees["urgent_production"].shape[:2],
+            )
+        ):
+            dropped_once["done"] = True
+            return  # Simulate lagged click: remain on decree_list
+        orig_click(x, y)
+
+    game.handle_click = handle_click_drop_first_urgent  # type: ignore[method-assign]
+
+    ctx, _, _ = _build_ctx(tmp_path, game)
+    ctx.task_config["decree_list_max_passes"] = 2
+    ctx.task_config["decree_locate_timeout_sec"] = 0.05
+    ctx.task_config["publish_wait_timeout_sec"] = 0.05
+    ctx.task_config["return_to_list_timeout_sec"] = 0.05
+    ctx.task_config["detail_back_buttons"] = [
+        {
+            "type": "template",
+            "template": "auto_decree/btn_back.png",
+            "roi": [0.0, 0.0, 0.50, 0.25],
+            "threshold": 0.76,
+            "check_color": True,
+        }
+    ]
+    ctx.task_config["close_after_done"] = True
+    ctx.task_config["close_wait_timeout_sec"] = 0.2
+    ctx.task_config["close_buttons"] = [
+        {
+            "type": "template",
+            "template": "auto_decree/btn_back.png",
+            "roi": [0.0, 0.0, 0.50, 0.25],
+            "threshold": 0.76,
+            "check_color": True,
+        }
+    ]
+
+    report = AutoDecreeTask().run(ctx)
+
+    assert dropped_once["done"] is True
+    assert report.success is True
+    assert set(game.published_history) == {"urgent_production", "efficient_work"}
+    assert report.details["all_decrees_completed"] is True
+    assert report.details["returned_to_town"] is True
+    assert game.screen == "city"
+
+

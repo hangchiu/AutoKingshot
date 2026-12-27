@@ -115,6 +115,12 @@ detail_back_buttons:
     check_color: true
 
 # 執行完成／無閒置法令後，自動點擊左上角「上一頁箭頭」回到城鎮主畫面
+# 強制確認清單內全部目標法令（立即生產 / 加速建造 / 效率工作）皆已完成判斷或執行，才按下左上角左箭頭回主城
+decree_list_max_passes: 2
+decree_locate_timeout_sec: 1.5
+return_to_list_timeout_sec: 1.2
+require_all_decrees_before_close: true
+
 close_after_done: true
 close_max_clicks: 2
 close_wait_timeout_sec: 1.5

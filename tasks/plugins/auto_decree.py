@@ -86,64 +86,128 @@ class AutoDecreeTask(BaseTask):
         if ctx.debug_save:
             ctx.vision.save_debug_frame(frame, "auto_decree_window_opened")
 
+        # Track explicit evaluation/execution status for every target decree:
+        # "pending" -> not yet verified; "published" -> executed; "cooldown" -> confirmed on cooldown
+        decree_states: dict[str, dict[str, str]] = {}
+        decree_order: list[str] = []
+        for idx, decree in enumerate(decrees):
+            key = str(decree.get("id") or decree.get("name") or f"decree_{idx}")
+            name = str(decree.get("name", decree.get("id", key)))
+            decree_order.append(key)
+            decree_states[key] = {"name": name, "status": "pending", "reason": ""}
+
+        max_passes = max(1, int(cfg.get("decree_list_max_passes", 2)))
+        locate_timeout = float(cfg.get("decree_locate_timeout_sec", 1.5))
+
+        # 2. Check each configured decree in priority order until all are evaluated/executed
+        for pass_idx in range(1, max_passes + 1):
+            pending_items = [
+                (key, decree)
+                for key, decree in zip(decree_order, decrees)
+                if decree_states[key]["status"] == "pending"
+            ]
+            if not pending_items:
+                break
+
+            if pass_idx > 1:
+                pending_names = "、".join(decree_states[k]["name"] for k, _ in pending_items)
+                logger.info(
+                    "[auto_decree] 尚有目標法令未完成判斷或執行（%s），第 %d/%d 輪重新確認法令列表...",
+                    pending_names,
+                    pass_idx,
+                    max_passes,
+                )
+                ctx.humanizer.sleep(0.5)
+
+            for key, decree in pending_items:
+                ctx.humanizer.check_stop()
+                name = decree_states[key]["name"]
+
+                match, frame = self._wait_for_decree(
+                    ctx, decree, timeout_sec=locate_timeout
+                )
+                if match is None:
+                    logger.warning(
+                        "[auto_decree] 畫面上找不到法令項目: %s (第 %d/%d 輪)",
+                        name,
+                        pass_idx,
+                        max_passes,
+                    )
+                    decree_states[key]["reason"] = "未辨識"
+                    continue
+
+                if ctx.debug_save:
+                    ctx.vision.save_debug_frame(
+                        frame, f"auto_decree_found_{decree.get('id', name)}", [match]
+                    )
+
+                # 2a. Check cooldown on the selection card before clicking
+                is_cd, reason = self._check_card_cooldown(ctx, frame, match, decree, cfg)
+                if is_cd:
+                    logger.info("[auto_decree] [%s] 冷卻中，跳過（%s）", name, reason)
+                    decree_states[key]["status"] = "cooldown"
+                    decree_states[key]["reason"] = reason
+                    continue
+
+                logger.info("[auto_decree] [%s] 未冷卻（%s），準備點擊並發佈...", name, reason)
+                ctx.click_match(match)
+                ctx.humanizer.random_delay(0.5, 0.85)
+
+                # 2b. Locate & verify the '發佈' button, then publish
+                pub_status, pub_reason = self._try_publish_decree(ctx, cfg, name)
+                if pub_status == "published":
+                    logger.info("[auto_decree] [%s] 發佈成功！", name)
+                    decree_states[key]["status"] = "published"
+                    decree_states[key]["reason"] = pub_reason
+                    ctx.humanizer.random_delay(0.7, 1.1)
+                    # If the game stayed on the detail page after publishing, return to list
+                    self._ensure_back_on_decree_list(ctx, cfg, decrees)
+                elif pub_status == "cooldown":
+                    logger.info("[auto_decree] [%s] 詳情頁顯示冷卻中，跳過（%s）", name, pub_reason)
+                    decree_states[key]["status"] = "cooldown"
+                    decree_states[key]["reason"] = pub_reason
+                    self._dismiss_detail_if_needed(ctx, cfg, decrees)
+                else:
+                    logger.warning(
+                        "[auto_decree] [%s] 未能點擊發佈按鈕（%s）", name, pub_reason
+                    )
+                    decree_states[key]["reason"] = f"{name}(未見發佈鈕)"
+                    self._dismiss_detail_if_needed(ctx, cfg, decrees)
+
         published: list[str] = []
         cooldown_list: list[dict[str, str]] = []
         not_found: list[str] = []
+        status_summary_parts: list[str] = []
 
-        # 2. Check each configured decree in priority order
-        for decree in decrees:
-            ctx.humanizer.check_stop()
-            name = str(decree.get("name", decree.get("id", "unknown")))
-            frame = ctx.grab()
-
-            match = self._locate_decree(ctx, frame, decree)
-            if match is None:
-                logger.warning("[auto_decree] 畫面上找不到法令項目: %s", name)
-                not_found.append(name)
-                continue
-
-            if ctx.debug_save:
-                ctx.vision.save_debug_frame(
-                    frame, f"auto_decree_found_{decree.get('id', name)}", [match]
-                )
-
-            # 2a. Check cooldown on the selection card before clicking
-            is_cd, reason = self._check_card_cooldown(ctx, frame, match, decree, cfg)
-            if is_cd:
-                logger.info("[auto_decree] [%s] 冷卻中，跳過（%s）", name, reason)
-                cooldown_list.append({"name": name, "reason": reason})
-                continue
-
-            logger.info("[auto_decree] [%s] 未冷卻（%s），準備點擊並發佈...", name, reason)
-            ctx.click_match(match)
-            ctx.humanizer.random_delay(0.5, 0.85)
-
-            # 2b. Locate & verify the '發佈' button, then publish
-            pub_status, pub_reason = self._try_publish_decree(ctx, cfg, name)
-            if pub_status == "published":
-                logger.info("[auto_decree] [%s] 發佈成功！", name)
+        for key in decree_order:
+            info = decree_states[key]
+            name = info["name"]
+            status = info["status"]
+            if status == "published":
                 published.append(name)
-                ctx.humanizer.random_delay(0.7, 1.1)
-            elif pub_status == "cooldown":
-                logger.info("[auto_decree] [%s] 詳情頁顯示冷卻中，跳過（%s）", name, pub_reason)
-                cooldown_list.append({"name": name, "reason": pub_reason})
-                self._dismiss_detail_if_needed(ctx, cfg)
+                status_summary_parts.append(f"{name}=已發佈")
+            elif status == "cooldown":
+                cooldown_list.append({"name": name, "reason": info["reason"]})
+                status_summary_parts.append(f"{name}=冷卻中")
             else:
-                logger.warning(
-                    "[auto_decree] [%s] 未能點擊發佈按鈕（%s）", name, pub_reason
-                )
-                not_found.append(f"{name}(未見發佈鈕)")
-                self._dismiss_detail_if_needed(ctx, cfg)
+                not_found.append(info["reason"] if "(未見發佈鈕)" in info["reason"] else name)
+                status_summary_parts.append(f"{name}=未完成")
 
-        # 3. Notify user when all available decrees are completed or all are on cooldown
-        notifications: list[str] = []
         all_processed_or_cd = len(not_found) == 0
+        logger.info(
+            "[auto_decree] 法令列表檢查結果：%s（全部完成=%s）",
+            "、".join(status_summary_parts),
+            all_processed_or_cd,
+        )
+
+        # 3. Notify user about decree completion status
+        notifications: list[str] = []
         if published:
             pub_names = "、".join(published)
             if all_processed_or_cd:
                 notice = f"已完成發佈【{pub_names}】，目前無閒置法令"
             else:
-                notice = f"已發佈【{pub_names}】（另有未辨識項目: {'、'.join(not_found)}）"
+                notice = f"已發佈【{pub_names}】（尚有未完成判斷/執行項目: {'、'.join(not_found)}）"
             ctx.notifier.notify("自動點擊法令", notice)
             notifications.append(notice)
         elif cooldown_list and all_processed_or_cd:
@@ -154,35 +218,50 @@ class AutoDecreeTask(BaseTask):
             notice = f"未能辨識任何目標法令（{', '.join(not_found)}），請檢查截圖與設定"
             ctx.notifier.notify("自動點擊法令", notice)
             notifications.append(notice)
-            return TaskReport(
-                task_name=self.name,
-                success=False,
-                summary=notice,
-                details={
-                    "published": published,
-                    "cooldown": cooldown_list,
-                    "not_found": not_found,
-                },
-                notifications=notifications,
-            )
+        elif not_found:
+            notice = f"尚有目標法令未完成判斷或執行（{'、'.join(not_found)}），不返回主城鎮畫面"
+            ctx.notifier.notify("自動點擊法令", notice)
+            notifications.append(notice)
         else:
             notice = "無閒置法令"
             ctx.notifier.notify("自動點擊法令", notice)
             notifications.append(notice)
 
-        # 4. Return to main town screen via back arrow (上一頁箭頭) when done
+        # 4. Return to main town screen via top-left back arrow ONLY when ALL target decrees
+        #    (立即生產 / 加速建造 / 效率工作) have been evaluated or executed.
+        require_all_checked = bool(cfg.get("require_all_decrees_before_close", True))
         returned_to_town = False
+        if not all_processed_or_cd and require_all_checked:
+            logger.warning(
+                "[auto_decree] 尚有目標法令未完成判斷或執行（%s），保留在法令列表不點擊左上角左箭頭返回主城鎮畫面。",
+                "、".join(not_found),
+            )
+            return TaskReport(
+                task_name=self.name,
+                success=False,
+                summary=notifications[0],
+                details={
+                    "published": published,
+                    "cooldown": cooldown_list,
+                    "not_found": not_found,
+                    "all_decrees_completed": False,
+                    "returned_to_town": False,
+                },
+                notifications=notifications,
+            )
+
         if cfg.get("close_after_done", True):
             returned_to_town = self._close_decree_window(ctx, cfg)
 
         return TaskReport(
             task_name=self.name,
-            success=True,
+            success=all_processed_or_cd,
             summary=notifications[0],
             details={
                 "published": published,
                 "cooldown": cooldown_list,
                 "not_found": not_found,
+                "all_decrees_completed": all_processed_or_cd,
                 "returned_to_town": returned_to_town,
             },
             notifications=notifications,
@@ -539,8 +618,115 @@ class AutoDecreeTask(BaseTask):
                 return match
         return None
 
-    def _dismiss_detail_if_needed(self, ctx: TaskContext, cfg: dict[str, Any]) -> None:
-        """Click the top-left back arrow once to return from a detail screen back to the decree list."""
+    @staticmethod
+    def _publish_button_spec(cfg: dict[str, Any]) -> dict[str, Any]:
+        return cfg.get(
+            "publish_button",
+            {
+                "type": "auto",
+                "template": "auto_decree/btn_publish.png",
+                "ocr_text": ["頒布", "頒佈", "颁布", "發佈", "發布", "发布"],
+                "roi": [0.15, 0.55, 0.85, 0.95],
+                "threshold": 0.78,
+            },
+        )
+
+    def _wait_for_decree(
+        self,
+        ctx: TaskContext,
+        decree: dict[str, Any],
+        timeout_sec: float = 1.5,
+        poll_sec: float = 0.25,
+    ) -> tuple[MatchResult | None, np.ndarray]:
+        """Poll briefly for a decree card on the decree list before declaring it missing."""
+        waited = 0.0
+        frame = ctx.grab()
+        while True:
+            match = self._locate_decree(ctx, frame, decree)
+            if match is not None or waited >= timeout_sec:
+                return match, frame
+            ctx.humanizer.sleep(poll_sec)
+            waited += poll_sec
+            frame = ctx.grab()
+
+    def _is_on_decree_list(
+        self,
+        ctx: TaskContext,
+        frame: np.ndarray,
+        cfg: dict[str, Any],
+        decrees: list[dict[str, Any]],
+    ) -> bool:
+        """Return True when the frame clearly shows the decree list rather than a detail view."""
+        detail_close_spec = cfg.get("detail_close_button")
+        if detail_close_spec and ctx.find_target(frame, detail_close_spec) is not None:
+            return False
+
+        if ctx.find_target(frame, self._publish_button_spec(cfg)) is not None:
+            return False
+
+        if not decrees:
+            return True
+
+        min_needed = min(2, len(decrees))
+        visible = 0
+        for decree in decrees:
+            if self._locate_decree(ctx, frame, decree) is not None:
+                visible += 1
+                if visible >= min_needed:
+                    if len(decrees) == 1:
+                        is_detail_cd, _ = self._check_detail_cooldown(ctx, frame, cfg)
+                        return not is_detail_cd
+                    return True
+        return False
+
+    def _wait_for_decree_list(
+        self,
+        ctx: TaskContext,
+        cfg: dict[str, Any],
+        decrees: list[dict[str, Any]],
+        timeout_sec: float,
+        poll_sec: float = 0.25,
+    ) -> bool:
+        waited = 0.0
+        while True:
+            frame = ctx.grab()
+            if self._is_on_decree_list(ctx, frame, cfg, decrees):
+                return True
+            if waited >= timeout_sec:
+                return False
+            ctx.humanizer.sleep(poll_sec)
+            waited += poll_sec
+
+    def _ensure_back_on_decree_list(
+        self,
+        ctx: TaskContext,
+        cfg: dict[str, Any],
+        decrees: list[dict[str, Any]],
+    ) -> bool:
+        """After publishing a decree, ensure we have returned from the detail page to the decree list."""
+        wait_sec = float(cfg.get("return_to_list_timeout_sec", 1.2))
+        if self._wait_for_decree_list(ctx, cfg, decrees, timeout_sec=wait_sec):
+            return True
+
+        logger.info("[auto_decree] 發佈後仍在法令詳情頁，點擊返回鍵回到法令列表以繼續檢查其餘法令...")
+        return self._dismiss_detail_if_needed(ctx, cfg, decrees)
+
+    def _dismiss_detail_if_needed(
+        self,
+        ctx: TaskContext,
+        cfg: dict[str, Any],
+        decrees: list[dict[str, Any]] | None = None,
+    ) -> bool:
+        """Click the top-left back arrow once to return from a detail screen back to the decree list.
+
+        Guarded so it NEVER clicks the top-left back arrow if already on the decree list
+        (which would prematurely exit back to the main town screen).
+        """
+        frame = ctx.grab()
+        if decrees is not None and self._is_on_decree_list(ctx, frame, cfg, decrees):
+            logger.info("[auto_decree] 目前已在法令列表畫面，略過詳情返回點擊以避免誤退主城。")
+            return True
+
         specs: list[dict[str, Any]] = list(cfg.get("detail_back_buttons", []))
         if cfg.get("detail_close_button"):
             specs.append(cfg["detail_close_button"])
@@ -562,11 +748,10 @@ class AutoDecreeTask(BaseTask):
                 },
             ]
 
-        frame = ctx.grab()
         match = self._find_any_target(ctx, frame, specs)
         if match is not None:
             logger.info(
-                "[auto_decree] 詳情頁為冷卻中，點擊左上角左方向鍵回到法令列表 (conf=%.2f, pos=%s)",
+                "[auto_decree] 離開法令詳情頁，點擊左上角左方向鍵回到法令列表 (conf=%.2f, pos=%s)",
                 match.confidence,
                 match.center,
             )
@@ -574,6 +759,11 @@ class AutoDecreeTask(BaseTask):
                 ctx.vision.save_debug_frame(frame, "auto_decree_detail_back_to_list", [match])
             ctx.click_match(match)
             ctx.humanizer.random_delay(0.5, 0.8)
+            if decrees is not None:
+                wait_sec = float(cfg.get("return_to_list_timeout_sec", 1.2))
+                return self._wait_for_decree_list(ctx, cfg, decrees, timeout_sec=wait_sec)
+            return True
+        return False
 
     def _close_decree_window(self, ctx: TaskContext, cfg: dict[str, Any]) -> bool:
         specs: list[dict[str, Any]] = list(cfg.get("close_buttons", []))
