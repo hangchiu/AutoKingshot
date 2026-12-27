@@ -3,7 +3,7 @@
 # 流程：
 #   1. 點擊左側箭頭展開選單
 #   2. 點擊「日常」分頁
-#   3. 判斷是否有「線上獎勵」可點（有則點擊，倒數中或不存在則跳過並收合選單）
+#   3. 判斷是否有「線上獎勵」可點（有則點擊，倒數中或不存在則跳過並點擊左側箭頭收合選單）
 #   4. 等待並點擊系統圖示箭頭
 #   5. 再點一下結束領取畫面
 
@@ -44,9 +44,15 @@ online_reward_find_timeout_sec: 2.5
 check_countdown_before_click: true
 countdown_box_expand: [0.02, 0.02, 0.35, 0.03]
 
-# 若沒有可領取的線上獎勵，點擊右側空白處收合側邊欄
+# 若沒有可領取的線上獎勵（或倒數中），點擊左側箭頭處收合左側選單
 collapse_sidebar_if_none: true
-sidebar_collapse_point: [0.85, 0.50]
+close_left_arrow:
+  type: "template"
+  template: "online_reward/left_arrow_close.png"
+  roi: [0.0, 0.15, 0.92, 0.85]
+  threshold: 0.78
+  scales: [0.92, 0.96, 1.0, 1.04, 1.08]
+close_arrow_timeout_sec: 2.0
 
 after_item_click_min_sec: 0.8
 after_item_click_max_sec: 1.2

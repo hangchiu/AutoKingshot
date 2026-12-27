@@ -4,7 +4,7 @@ Flow:
 1. Click the left-edge sidebar expand arrow (左側箭頭) unless the sidebar is already open.
 2. Click the '日常' tab (日常).
 3. Check whether '線上獎勵' icon/item is available to click (and not on countdown).
-   - If not available, collapse sidebar (optional) and notify user.
+   - If not available, click the left collapse arrow (<) to collapse sidebar and notify user.
    - If available, click '線上獎勵'.
 4. Wait for and click the system guiding arrow (系統圖示箭頭), with optional click_offset.
 5. Click once to dismiss the reward-claimed screen (結束領取畫面).
@@ -76,14 +76,18 @@ class OnlineRewardTask(BaseTask):
         )
 
         if reward_match is None:
-            self._dismiss_sidebar_if_configured(ctx, cfg)
+            collapsed = self._dismiss_sidebar_if_configured(ctx, cfg)
             notice = "目前無可領取的線上獎勵"
             ctx.notifier.notify("線上獎勵", notice)
             return TaskReport(
                 task_name=self.name,
                 success=True,
                 summary=notice,
-                details={"claimed": False, "reason": "not_found"},
+                details={
+                    "claimed": False,
+                    "reason": "not_found",
+                    "sidebar_collapsed": collapsed,
+                },
                 notifications=[notice],
             )
 
@@ -92,14 +96,18 @@ class OnlineRewardTask(BaseTask):
             is_cd, reason = self._is_reward_counting_down(ctx, frame, reward_match, cfg)
             if is_cd:
                 logger.info("[online_reward] 線上獎勵尚未就緒，跳過（%s）", reason)
-                self._dismiss_sidebar_if_configured(ctx, cfg)
+                collapsed = self._dismiss_sidebar_if_configured(ctx, cfg)
                 notice = f"線上獎勵仍在倒數中（{reason}），目前無可領取項目"
                 ctx.notifier.notify("線上獎勵", notice)
                 return TaskReport(
                     task_name=self.name,
                     success=True,
                     summary=notice,
-                    details={"claimed": False, "reason": reason},
+                    details={
+                        "claimed": False,
+                        "reason": reason,
+                        "sidebar_collapsed": collapsed,
+                    },
                     notifications=[notice],
                 )
 
@@ -312,10 +320,42 @@ class OnlineRewardTask(BaseTask):
         ctx.click_normalized(float(pt[0]), float(pt[1]), jitter_px=12)
         ctx.humanizer.random_delay(0.4, 0.7)
 
-    def _dismiss_sidebar_if_configured(self, ctx: TaskContext, cfg: dict[str, Any]) -> None:
+    def _dismiss_sidebar_if_configured(self, ctx: TaskContext, cfg: dict[str, Any]) -> bool:
         if not cfg.get("collapse_sidebar_if_none", True):
-            return
-        pt = cfg.get("sidebar_collapse_point", [0.85, 0.50])
-        logger.info("[online_reward] 點擊右側空白處收合左側選單。")
-        ctx.click_normalized(float(pt[0]), float(pt[1]), jitter_px=10)
-        ctx.humanizer.random_delay(0.3, 0.5)
+            return False
+
+        close_arrow_spec = cfg.get(
+            "close_left_arrow",
+            {
+                "type": "template",
+                "template": "online_reward/left_arrow_close.png",
+                "roi": [0.0, 0.15, 0.92, 0.85],
+                "threshold": 0.78,
+                "scales": [0.92, 0.96, 1.0, 1.04, 1.08],
+            },
+        )
+        timeout = float(cfg.get("close_arrow_timeout_sec", 2.0))
+        close_match, frame = ctx.wait_for_target(
+            close_arrow_spec, timeout_sec=timeout, poll_sec=0.25
+        )
+        if close_match is not None:
+            logger.info(
+                "[online_reward] 找到左側箭頭 (conf=%.2f, pos=%s)，點擊左側箭頭處收合左側選單。",
+                close_match.confidence,
+                close_match.center,
+            )
+            if ctx.debug_save:
+                ctx.vision.save_debug_frame(
+                    frame, "online_reward_left_arrow_close", [close_match]
+                )
+            ctx.click_match(close_match)
+            ctx.humanizer.random_delay(0.35, 0.6)
+            return True
+
+        logger.warning(
+            "[online_reward] 未偵測到左側收合箭頭，無法收合左側選單。"
+            "請檢查 assets/online_reward/left_arrow_close.png 與 threshold 設定。"
+        )
+        if ctx.debug_save:
+            ctx.vision.save_debug_frame(frame, "online_reward_left_arrow_close_missing")
+        return False

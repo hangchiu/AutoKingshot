@@ -26,6 +26,7 @@ python tools/template_helper.py --save auto_decree/scales_icon.png
 | 檔名 | 說明 | 狀態 / 必要性 |
 | :--- | :--- | :--- |
 | `online_reward/left_arrow.png` | 主城左側展開箭頭（已去紅點與背景） | **已內建** |
+| `online_reward/left_arrow_close.png` | 展開後側邊欄收合左箭頭 `<`（無可領取線上獎勵或倒數中時點擊收合左側選單） | **已內建** |
 | `online_reward/tab_daily.png` | 側邊欄「日常」分頁（已去紅點） | **已內建** |
 | `online_reward/system_arrow.png` | 點擊線上獎勵後出現的「系統圖示箭頭」 | **必填**（請用 `template_helper.py --save online_reward/system_arrow.png` 擷取） |
 | `online_reward/btn_online_reward.png` | 「日常」清單中的「線上獎勵」項目圖示 | 選填（未截圖時會自動用 OCR 辨識「線上獎勵」） |

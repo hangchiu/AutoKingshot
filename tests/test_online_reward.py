@@ -7,6 +7,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+import yaml
 
 from core.controller import MockController
 from core.engine import TaskContext, TaskRegistry
@@ -50,30 +51,40 @@ class SimulatedOnlineRewardGame:
         self,
         assets_dir: Path,
         has_online_reward: bool = True,
+        show_close_arrow: bool = True,
         arrow_click_offset: tuple[int, int] = (0, 0),
     ) -> None:
         self.screen = "city"  # city -> sidebar -> daily_list -> arrow_guide -> reward_popup -> done
         self.has_online_reward = has_online_reward
+        self.show_close_arrow = show_close_arrow
         self.arrow_click_offset = arrow_click_offset
         self.reward_claimed = False
         self.popup_dismissed = False
         self.sidebar_collapsed = False
+        self.sidebar_collapsed_via_arrow = False
+        self.clicked_right_blank = False
 
         # Load the real cropped templates committed in assets/online_reward/
         self.tpl_left_arrow = cv2.imread(str(PROJECT_ROOT / "assets/online_reward/left_arrow.png"))
+        self.tpl_close_arrow = cv2.imread(
+            str(PROJECT_ROOT / "assets/online_reward/left_arrow_close.png")
+        )
         self.tpl_tab_daily = cv2.imread(str(PROJECT_ROOT / "assets/online_reward/tab_daily.png"))
         assert self.tpl_left_arrow is not None
+        assert self.tpl_close_arrow is not None
         assert self.tpl_tab_daily is not None
 
         self.tpl_online_reward = _make_badge((44, 150), (40, 175, 220), seed=31)
         self.tpl_system_arrow = _make_badge((48, 48), (30, 210, 250), seed=32)
 
         _save_png(assets_dir / "online_reward/left_arrow.png", self.tpl_left_arrow)
+        _save_png(assets_dir / "online_reward/left_arrow_close.png", self.tpl_close_arrow)
         _save_png(assets_dir / "online_reward/tab_daily.png", self.tpl_tab_daily)
         _save_png(assets_dir / "online_reward/btn_online_reward.png", self.tpl_online_reward)
         _save_png(assets_dir / "online_reward/system_arrow.png", self.tpl_system_arrow)
 
         self.left_arrow_pos = (4, 470)
+        self.close_arrow_pos = (335, 470)
         self.tab_daily_pos = (140, 260)
         self.online_reward_pos = (50, 420)
         self.system_arrow_pos = (280, 520)
@@ -88,10 +99,18 @@ class SimulatedOnlineRewardGame:
             x, y = self.tab_daily_pos
             h, w = self.tpl_tab_daily.shape[:2]
             frame[y : y + h, x : x + w] = self.tpl_tab_daily
+            if self.show_close_arrow:
+                cx, cy = self.close_arrow_pos
+                ch, cw = self.tpl_close_arrow.shape[:2]
+                frame[cy : cy + ch, cx : cx + cw] = self.tpl_close_arrow
         elif self.screen == "daily_list":
             x, y = self.tab_daily_pos
             h, w = self.tpl_tab_daily.shape[:2]
             frame[y : y + h, x : x + w] = self.tpl_tab_daily
+            if self.show_close_arrow:
+                cx, cy = self.close_arrow_pos
+                ch, cw = self.tpl_close_arrow.shape[:2]
+                frame[cy : cy + ch, cx : cx + cw] = self.tpl_close_arrow
             if self.has_online_reward:
                 rx, ry = self.online_reward_pos
                 rh, rw = self.tpl_online_reward.shape[:2]
@@ -120,9 +139,14 @@ class SimulatedOnlineRewardGame:
                 x, y, self.online_reward_pos, self.tpl_online_reward.shape[:2]
             ):
                 self.screen = "arrow_guide"
-            elif x > 450:
+            elif self.show_close_arrow and self._hit(
+                x, y, self.close_arrow_pos, self.tpl_close_arrow.shape[:2]
+            ):
                 self.sidebar_collapsed = True
+                self.sidebar_collapsed_via_arrow = True
                 self.screen = "city"
+            elif x > 450:
+                self.clicked_right_blank = True
         elif self.screen == "arrow_guide":
             ax, ay = self.system_arrow_pos
             ah, aw = self.tpl_system_arrow.shape[:2]
@@ -148,6 +172,13 @@ def _make_ctx(
             "roi": [0.0, 0.15, 0.15, 0.85],
             "threshold": 0.78,
         },
+        "close_left_arrow": {
+            "type": "template",
+            "template": "online_reward/left_arrow_close.png",
+            "roi": [0.0, 0.15, 0.92, 0.85],
+            "threshold": 0.78,
+            "scales": [0.92, 0.96, 1.0, 1.04, 1.08],
+        },
         "daily_tab": {
             "type": "template",
             "template": "online_reward/tab_daily.png",
@@ -167,6 +198,7 @@ def _make_ctx(
             "threshold": 0.75,
         },
         "online_reward_find_timeout_sec": 0.3,
+        "close_arrow_timeout_sec": 0.3,
         "system_arrow_timeout_sec": 0.5,
         "sidebar_open_timeout_sec": 0.5,
         "after_item_click_min_sec": 0.0,
@@ -217,7 +249,7 @@ def test_online_reward_full_five_step_flow(tmp_path: Path) -> None:
     assert any("線上獎勵" in msg for msg in notifier.history)
 
 
-def test_online_reward_not_available_collapses_sidebar(tmp_path: Path) -> None:
+def test_online_reward_not_available_collapses_sidebar_via_left_arrow(tmp_path: Path) -> None:
     game = SimulatedOnlineRewardGame(assets_dir=tmp_path, has_online_reward=False)
     ctx, notifier = _make_ctx(tmp_path, game)
 
@@ -225,7 +257,11 @@ def test_online_reward_not_available_collapses_sidebar(tmp_path: Path) -> None:
 
     assert report.success is True
     assert report.details["claimed"] is False
+    assert report.details["sidebar_collapsed"] is True
     assert game.sidebar_collapsed is True
+    assert game.sidebar_collapsed_via_arrow is True
+    assert game.clicked_right_blank is False
+    assert game.screen == "city"
     assert any("無可領取" in msg for msg in notifier.history)
 
 
@@ -241,9 +277,31 @@ def test_online_reward_skips_when_countdown_timer_detected(tmp_path: Path) -> No
 
     assert report.success is True
     assert report.details["claimed"] is False
+    assert report.details["sidebar_collapsed"] is True
     assert game.reward_claimed is False
     assert game.sidebar_collapsed is True
+    assert game.sidebar_collapsed_via_arrow is True
+    assert game.clicked_right_blank is False
+    assert game.screen == "city"
     assert any("倒數" in msg for msg in notifier.history)
+
+
+def test_online_reward_does_not_click_right_blank_when_close_arrow_missing(
+    tmp_path: Path,
+) -> None:
+    game = SimulatedOnlineRewardGame(
+        assets_dir=tmp_path, has_online_reward=False, show_close_arrow=False
+    )
+    ctx, notifier = _make_ctx(tmp_path, game)
+
+    report = OnlineRewardTask().run(ctx)
+
+    assert report.success is True
+    assert report.details["claimed"] is False
+    assert report.details["sidebar_collapsed"] is False
+    assert game.sidebar_collapsed is False
+    assert game.clicked_right_blank is False
+    assert any("無可領取" in msg for msg in notifier.history)
 
 
 def test_online_reward_supports_system_arrow_click_offset(tmp_path: Path) -> None:
@@ -259,6 +317,16 @@ def test_online_reward_supports_system_arrow_click_offset(tmp_path: Path) -> Non
     assert report.success is True
     assert game.reward_claimed is True
     assert game.popup_dismissed is True
+
+
+def test_online_reward_yaml_uses_left_close_arrow_template() -> None:
+    with (PROJECT_ROOT / "tasks/configs/online_reward.yaml").open("r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)
+
+    assert cfg["collapse_sidebar_if_none"] is True
+    assert cfg["close_left_arrow"]["template"] == "online_reward/left_arrow_close.png"
+    assert "sidebar_collapse_point" not in cfg
+    assert (PROJECT_ROOT / "assets/online_reward/left_arrow_close.png").is_file()
 
 
 def test_registry_discovers_online_reward() -> None:
